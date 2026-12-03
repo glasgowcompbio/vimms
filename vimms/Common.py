@@ -123,9 +123,21 @@ ADDUCT_PRIOR_POS = _adduct_prior_by_polarity(POSITIVE)
 ADDUCT_PRIOR_NEG = _adduct_prior_by_polarity(NEGATIVE)
 ADDUCT_NAMES_POS = list(ADDUCT_PRIOR_POS.keys())
 ADDUCT_NAMES_NEG = list(ADDUCT_PRIOR_NEG.keys())
-ADDUCT_TERMS = {
-    name: definition["term"] for name, definition in ADDUCT_DEFINITIONS.items()
+ADDUCT_TERMS = {name: definition["term"] for name, definition in ADDUCT_DEFINITIONS.items()}
+
+
+# Saved chemicals retain the names and mass transforms used to generate them.
+_LEGACY_ADDUCT_TERMS = {
+    "M+2K+H": ADDUCT_TERMS["M+2K-H"],
+    "2M+H": (2, 1.007276),
+    "2M+NH4": (2, 18),
 }
+
+
+def get_adduct_terms(name):
+    if name in _LEGACY_ADDUCT_TERMS:
+        return _LEGACY_ADDUCT_TERMS[name]
+    return ADDUCT_TERMS[name]
 
 
 def validate_adduct_name(name, ionisation_mode=None):
@@ -143,6 +155,7 @@ def validate_adduct_name(name, ionisation_mode=None):
             f"Adduct '{name}' is defined for ionisation mode '{expected_mode}', "
             f"not '{ionisation_mode}'"
         )
+
 
 # example prior dictionary to be passed when creating an
 # adducts object to only get M+H adducts out

@@ -34,7 +34,7 @@ from vimms.Common import (
     ADDUCT_PROFILE_PRESETS,
     validate_adduct_name,
 )
-from vimms.IsotopeDistribution import get_isotope_distribution
+from vimms.IsotopeDistribution import get_isotope_peaks
 from vimms.Noise import GaussianPeakNoise
 from vimms.Roi import make_roi, RoiBuilderParams
 
@@ -70,9 +70,7 @@ class Isotopes:
     A class to represent an isotope of a chemical
     """
 
-    def __init__(
-        self, formula, min_prob=1e-12, max_peaks=None, max_states=4000, mass_precision=8
-    ):
+    def __init__(self, formula, min_prob=1e-12, max_peaks=None, max_states=4000, mass_precision=8):
         """
         Create an Isotope object
         Args:
@@ -85,7 +83,13 @@ class Isotopes:
         self.mass_precision = mass_precision
 
     def get_isotopes(
-        self, total_proportion, min_prob=None, max_peaks=None, max_states=None, mass_precision=None
+        self,
+        total_proportion,
+        min_prob=None,
+        max_peaks=None,
+        max_states=None,
+        mass_precision=None,
+        additional_chloride=False,
     ):
         """
         Gets the isotope total proportion
@@ -97,7 +101,11 @@ class Isotopes:
 
         """
         peaks = []
-        distributions = self._get_isotope_distribution(
+        atoms = self.formula.atoms
+        if additional_chloride:
+            atoms = {**atoms, "Cl": atoms.get("Cl", 0) + 1}
+        distributions = get_isotope_peaks(
+            atoms,
             total_proportion=total_proportion,
             min_prob=self.min_prob if min_prob is None else min_prob,
             max_peaks=self.max_peaks if max_peaks is None else max_peaks,
@@ -105,22 +113,10 @@ class Isotopes:
             mass_precision=self.mass_precision if mass_precision is None else mass_precision,
         )
         base_mz = self.formula._get_mz()
-        for idx, (mass_shift, proportion) in enumerate(distributions):
-            name = MONO if idx == 0 else f"M+{idx}"
+        for (mass_shift, neutron_excess), proportion in distributions:
+            name = MONO if neutron_excess == 0 else f"M+{neutron_excess}"
             peaks.append((base_mz + mass_shift, proportion, name))
         return peaks
-
-    def _get_isotope_distribution(
-        self, total_proportion, min_prob=1e-12, max_peaks=None, max_states=4000, mass_precision=8
-    ):
-        return get_isotope_distribution(
-            self.formula,
-            total_proportion,
-            min_prob=min_prob,
-            max_peaks=max_peaks,
-            max_states=max_states,
-            mass_precision=mass_precision,
-        )
 
 
 class Adducts:
@@ -160,8 +156,12 @@ class Adducts:
         if adduct_prior_dict is None:
             self.adduct_names = {POSITIVE: ADDUCT_NAMES_POS, NEGATIVE: ADDUCT_NAMES_NEG}
             self.adduct_prior = {
-                POSITIVE: np.array([ADDUCT_PRIOR_POS.get(name, 0.05) for name in ADDUCT_NAMES_POS]),
-                NEGATIVE: np.array([ADDUCT_PRIOR_NEG.get(name, 0.05) for name in ADDUCT_NAMES_NEG]),
+                POSITIVE: np.array(
+                    [ADDUCT_PRIOR_POS.get(name, 0.05) for name in ADDUCT_NAMES_POS]
+                ),
+                NEGATIVE: np.array(
+                    [ADDUCT_PRIOR_NEG.get(name, 0.05) for name in ADDUCT_NAMES_NEG]
+                ),
             }
         else:
             assert POSITIVE in adduct_prior_dict or NEGATIVE in adduct_prior_dict
@@ -277,6 +277,10 @@ class Chemical(BaseChemical):
         self.mz_diff = 0
         self.base_chemical = base_chemical
 
+    def get_isotopes_for_adduct(self, adduct):
+        """Return neutral-mass-based peaks before applying the adduct mass shift."""
+        return self.isotopes
+
     def get_apex_rt(self):
         """
         Get the apex (highest point) RT of the chromatogram of this chemical
@@ -379,12 +383,26 @@ class KnownChemical(Chemical):
         if include_adducts_isotopes is True:
             self.isotopes = isotopes.get_isotopes(total_proportion)
             self.adducts = adducts.get_adducts()
+            if any(name == "M+Cl" for name, _ in self.adducts.get(NEGATIVE, [])):
+                self.chloride_isotopes = isotopes.get_isotopes(
+                    total_proportion, additional_chloride=True
+                )
         else:
             mz = isotopes.get_isotopes(total_proportion)[0][0]
             self.isotopes = [(mz, 1, MONO)]
             self.adducts = {POSITIVE: [("M+H", 1)], NEGATIVE: [("M-H", 1)]}
         self.mass = self.formula.mass
         self.database_accession = database_accession
+
+    def get_isotopes_for_adduct(self, adduct):
+        if adduct != "M+Cl":
+            return self.isotopes
+        if not hasattr(self, "chloride_isotopes"):
+            # Older pickles stored only the neutral envelope and no generation parameters.
+            self.chloride_isotopes = Isotopes(self.formula).get_isotopes(
+                0.99, additional_chloride=True
+            )
+        return self.chloride_isotopes
 
     def __repr__(self):
         return "KnownChemical - %r rt=%.2f max_intensity=%.2f" % (

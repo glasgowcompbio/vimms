@@ -47,6 +47,9 @@ class AdvancedParams:
     results.
     """
 
+    # Pickled settings from before the configurable MS2 window used a 70 m/z cutoff.
+    default_ms2_scan_window = (70.0, None)
+
     def __init__(
         self,
         default_ms1_scan_window=DEFAULT_MS1_SCAN_WINDOW,

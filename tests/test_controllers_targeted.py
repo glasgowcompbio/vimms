@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from loguru import logger
 
 from tests.conftest import BASE_DIR
@@ -64,6 +65,7 @@ class TestTargetedController:
             for ce, count in target_counts[t].items():
                 assert count == n_replicates
 
+    @pytest.mark.usefixtures("local_adduct_rules")
     def test_target_creation(self):
         toxid_file = Path(BASE_DIR, "StdMix1_pHILIC_Current.csv")
         targets = create_targets_from_toxid(toxid_file)

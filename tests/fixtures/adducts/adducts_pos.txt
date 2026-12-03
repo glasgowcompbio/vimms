@@ -1,0 +1,4 @@
+Adduct,Charge,Molecules,Polarity,MassAdd,MassMultiplier
+[M+H]+,1,1,+,1.00727645199076,1
+[M+K]+,1,1,+,38.963158,1
+[M+Na]+,1,1,+,22.989218,1

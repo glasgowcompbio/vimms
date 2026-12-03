@@ -30,6 +30,20 @@ $ poetry shell
 $ jupyter lab (to test notebooks)
 ```
 
+## Optional analysis backends
+
+The base installation supports simulation, mzML input and output, and the built-in
+`Deisotoper`. Install an extra to use its corresponding analysis helpers:
+
+| Extra | Install from a checkout | Provides |
+| --- | --- | --- |
+| `openms` | `pip install '.[openms]'` | pyOpenMS deisotoping and de-adducting |
+| `ms-deisotope` | `pip install '.[ms-deisotope]'` | Averagine-based deconvolution |
+
+With Poetry, use `poetry install -E openms` or `poetry install -E ms-deisotope`.
+Use `poetry install --all-extras` to run the full backend test suite. Evaluation
+scripts that invoke OpenMS command-line tools also need those executables installed.
+
 # 🧪 Testing ViMMS
 
 Unit tests are located in the `tests` folder. Use the scripts `run_tests.sh` or `run_tests.bat` to execute them.

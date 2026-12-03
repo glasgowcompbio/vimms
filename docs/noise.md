@@ -1,43 +1,46 @@
 # Adding Noise
 
-ViMMS can produce more realistic spectra by injecting noise into simulated scans. Noise objects live in `vimms.Noise` and can be passed directly to a mass spectrometer instance.
+These examples use the chemical list from the [simulation overview](simulation_overview.md).
 
-## Peak Noise
+## Peak measurements
 
-`GaussianPeakNoise` adds normally distributed variation to peak intensities. The standard deviation controls the noise level:
+Pass a noise model to `mz_noise` or `intensity_noise`. Here the standard deviation of the m/z error is 0.01 Da and the intensity varies in log space.
 
 ```python
-from vimms.Noise import GaussianPeakNoise
+from vimms.Common import POSITIVE
 from vimms.MassSpec import IndependentMassSpectrometer
+from vimms.Noise import GaussianPeakNoise
 
-ms = IndependentMassSpectrometer("positive", chemicals,
-                                 peak_noise=GaussianPeakNoise(std=0.01))
+ms = IndependentMassSpectrometer(
+    POSITIVE, chemicals,
+    mz_noise=GaussianPeakNoise(sigma=0.01),
+    intensity_noise=GaussianPeakNoise(sigma=0.05, log_space=True),
+)
 ```
 
-Other peak noise classes include `UniformPeakNoise` and `NoPeakNoise`.
+Use `GaussianPeakNoiseLevelSpecific` to set a different standard deviation for each MS level.
 
-## Baseline Noise
+## Background peaks
 
-`AdditiveBaselineNoise` injects a constant baseline across the m/z range. Specify the baseline intensity and optional Gaussian width:
+`UniformSpikeNoise` adds random peaks across the scan window. The density is the number of peaks per unit of m/z.
 
 ```python
-from vimms.Noise import AdditiveBaselineNoise
+from vimms.Noise import UniformSpikeNoise
 
-ms = IndependentMassSpectrometer("positive", chemicals,
-                                 baseline_noise=AdditiveBaselineNoise(1e3, width=5))
+ms = IndependentMassSpectrometer(
+    POSITIVE, chemicals, spike_noise=UniformSpikeNoise(density=0.1, max_val=1000)
+)
 ```
 
-Baseline noise is combined with peak noise to yield a noisy spectrum at each scan.
+## Retention-time variation
 
-## RT Noise
-
-`RetentionTimeDeviation` introduces random jitter in retention times. Provide a maximum deviation in seconds:
+Apply a column to the chemicals before constructing the mass spectrometer. This example adds independent retention-time offsets with a standard deviation of two seconds.
 
 ```python
-from vimms.Noise import RetentionTimeDeviation
+from vimms.Column import LinearColumn
 
-ms = IndependentMassSpectrometer("positive", chemicals,
-                                 rt_deviation=RetentionTimeDeviation(max_shift=2.0))
+column = LinearColumn.from_fixed_offsets(chemicals, noise_sd=2, intercept_term=0, linear_term=0)
+ms = IndependentMassSpectrometer(POSITIVE, column.get_dataset())
 ```
 
-Any subset of these noise models can be used simultaneously. For details see the API reference under [`vimms.Noise`](api/noise.md).
+See [Chromatographic Models](chromatography.md) for systematic drift across injections.

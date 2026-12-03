@@ -4,24 +4,24 @@ Retention times and chromatographic behaviour of chemicals are controlled by the
 
 ## Clean Columns
 
-`CleanColumn` applies reproducible offsets to all chemicals, keeping their elution order fixed. A simple example uses fixed offsets in minutes:
+`CleanColumn` preserves each chemical’s retention time. Use the chemical list from the simulation overview.
 
 ```python
 from vimms.Column import CleanColumn
 
-column = CleanColumn.from_fixed_offsets([chemicals], 0.0, 1.0, 2.0)
+column = CleanColumn(chemicals)
+reference_sample = column.get_dataset()
 ```
-
-Offsets can instead be sampled from normal or uniform distributions using `from_gaussian_offsets` or `from_uniform_offsets`.
 
 ## Linear Drift
 
-`LinearColumn` extends `CleanColumn` with a retention time drift function, allowing systematic shifts across injections. Provide either fixed offsets or a custom `drift_fn` which returns the drift for a given ROI and injection index:
+`LinearColumn` shifts each retention time by an intercept in seconds plus a slope times its original apex time. This example shifts a peak at 100 seconds by 3 seconds.
 
 ```python
 from vimms.Column import LinearColumn
 
-col = LinearColumn.from_fixed_offsets(chemicals, start=0.0, step=1.0, drift=0.5)
+col = LinearColumn.from_fixed_offsets(chemicals, noise_sd=0, intercept_term=2, linear_term=0.01)
+drifted_sample = col.get_dataset()
 ```
 
 Drift can help emulate column ageing or temperature effects between samples.

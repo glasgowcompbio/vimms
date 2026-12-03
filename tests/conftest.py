@@ -1,6 +1,7 @@
 import os
 import random as rand
 import time
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,7 @@ from vimms.Common import (
     ADDUCT_DICT_POS_MH,
     ScanParameters,
 )
+from vimms.Controller import targeted
 from vimms.Roi import RoiBuilderParams
 
 # define some useful constants
@@ -103,6 +105,13 @@ def random_seed():
     """Reset numpy and random seed generator."""
     np.random.seed(0)
     rand.seed(0)
+
+
+@pytest.fixture
+def local_adduct_rules(monkeypatch):
+    rules_folder = Path(BASE_DIR, "adducts")
+    create_transformer = partial(targeted.AdductTransformer, local_file_folder=rules_folder)
+    monkeypatch.setattr(targeted, "AdductTransformer", create_transformer)
 
 
 @pytest.fixture(scope="module")

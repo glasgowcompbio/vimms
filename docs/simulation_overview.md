@@ -11,28 +11,32 @@ This page summarises the typical workflow when using ViMMS to create new LC--MS/
 
 ```python
 from vimms.Chemicals import ChemicalMixtureCreator
-from vimms.ChemicalSamplers import UniformMZFormulaSampler
+from vimms.ChemicalSamplers import UniformMZFormulaSampler, UniformRTAndIntensitySampler
+from vimms.Common import POSITIVE
 from vimms.MassSpec import IndependentMassSpectrometer
 from vimms.Controller import TopNController
 from vimms.Environment import Environment
 
 # 1. Generate chemicals
 formula_sampler = UniformMZFormulaSampler(min_mz=100, max_mz=600)
-cmc = ChemicalMixtureCreator(formula_sampler)
-chemicals = cmc.sample(100, ms_levels=2)
+rt_sampler = UniformRTAndIntensitySampler(min_rt=0, max_rt=30)
+cmc = ChemicalMixtureCreator(formula_sampler, rt_and_intensity_sampler=rt_sampler)
+chemicals = cmc.sample(10, ms_levels=2)
 
 # 2. Set up a virtual mass spectrometer
-ms = IndependentMassSpectrometer(polarity="positive", chemicals=chemicals)
+ms = IndependentMassSpectrometer(POSITIVE, chemicals)
 
 # 3. Choose a controller
-controller = TopNController("positive", N=5, isolation_width=1)
+controller = TopNController(
+    POSITIVE, N=5, isolation_width=1, mz_tol=10, rt_tol=15, min_ms1_intensity=1000
+)
 
 # 4. Create and run the environment
-env = Environment(ms, controller, min_time=0, max_time=1200)
+env = Environment(ms, controller, min_time=0, max_time=60, out_file="run.mzML", save_eval=True)
 env.run()
 ```
 
-Running the environment produces a list of scans that can be written to mzML using `Environment.write_mzML()`. Evaluation data can also be stored by setting `save_eval=True` on the environment.
+Running this example writes `run.mzML` and the evaluation data in `run.p` to the working directory.
 
 ### Adding Noise
 
@@ -40,7 +44,8 @@ The mass spectrometer accepts peak noise objects from `vimms.Noise` to make simu
 
 ```python
 from vimms.Noise import GaussianPeakNoise
-ms = IndependentMassSpectrometer("positive", chemicals, peak_noise=GaussianPeakNoise(0.01))
+
+ms = IndependentMassSpectrometer(POSITIVE, chemicals, mz_noise=GaussianPeakNoise(sigma=0.01))
 ```
 
 ### Further Reading

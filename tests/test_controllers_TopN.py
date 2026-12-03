@@ -1,6 +1,7 @@
 import os
 
 import pymzml
+import pytest
 from loguru import logger
 
 from tests.conftest import (
@@ -109,9 +110,9 @@ class TestNegative:
 
         # load the file and check polarity in the mzml
 
-        run = pymzml.run.Reader(os.path.join(OUT_DIR, filename))
-        for n, spec in enumerate(run):
-            assert spec.get("MS:1000129")  # this is the negative scan accession
+        with pymzml.run.Reader(os.path.join(OUT_DIR, filename)) as run:
+            for spec in run:
+                assert spec.get("MS:1000129")  # this is the negative scan accession
 
 
 class TestTopNForcedN:
@@ -700,3 +701,32 @@ class TestTopNIsolationWindow:
             assert upper == isolation_width / 2.0
 
         assert n_ms2 > 0, "no MS2 scans were written"
+
+
+@pytest.mark.parametrize("ms1_only", [True, False])
+def test_legacy_chemical_and_controller_settings(tmp_path, ms1_only):
+    from vimms.Common import load_obj, save_obj
+
+    (chem,) = make_low_mz_fixed_ms2_dataset()
+    if ms1_only:
+        chem.children = None
+    # These names and transforms were used in persisted pre-#319 chemical mixtures.
+    chem.adducts[POSITIVE] = [("M+2K+H", 1), ("2M+H", 1), ("2M+NH4", 1)]
+    params = AdvancedParams()
+    del params.default_ms2_scan_window
+    path = tmp_path / "settings-and-chemicals.p"
+    save_obj((params, [chem]), path)
+    old_params, dataset = load_obj(path)
+    mass_spec = IndependentMassSpectrometer(POSITIVE, dataset)
+    controller = TopNController(POSITIVE, 3, 0.7, 10, 15, 1, advanced_params=old_params)
+    Environment(mass_spec, controller, 102, 104, progress_bar=False).run()
+    mono_mz = chem.isotopes[0][0]
+
+    assert sorted(controller.scans[1][0].mzs) == pytest.approx(
+        sorted([mono_mz + 76.919040, 2 * mono_mz + 1.007276, 2 * mono_mz + 18])
+    )
+    assert controller.scans[2]
+    assert any(scan.num_peaks for scan in controller.scans[2]) == (not ms1_only)
+    assert all(
+        scan.scan_params.get(ScanParameters.FIRST_MASS) == 70.0 for scan in controller.scans[2]
+    )

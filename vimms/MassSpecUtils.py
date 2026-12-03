@@ -6,7 +6,7 @@ from vimms.Common import (
     CHROM_TYPE_EMPIRICAL,
     CHROM_TYPE_CONSTANT,
     CHROM_TYPE_FUNCTIONAL,
-    ADDUCT_TERMS,
+    get_adduct_terms,
     CHEM_RT_IDX,
     CHROM_MZ_IDX,
     CHROM_REL_INTENSITY_IDX,
@@ -322,13 +322,12 @@ class ChemDataCollector:
             single_chrom_rt_arr = []
             single_chrom_intensity_arr = []
             single_chems = []
-            for which_isotope in range(len(chem.isotopes)):
-                isotope_mz, isotope_prop, isotope_name = chem.isotopes[which_isotope]
-
-                for which_adduct in range(len(chem.adducts[self.ionisation_mode])):
-                    adduct_name, adduct_prob = chem.adducts[self.ionisation_mode][which_adduct]
-                    mul, add = ADDUCT_TERMS[adduct_name]
-
+            for which_adduct, (adduct_name, adduct_prob) in enumerate(
+                chem.adducts.get(self.ionisation_mode, [])
+            ):
+                mul, add = get_adduct_terms(adduct_name)
+                envelope = chem.get_isotopes_for_adduct(adduct_name)
+                for which_isotope, (isotope_mz, isotope_prop, _) in enumerate(envelope):
                     row = [
                         isotope_mz,
                         isotope_prop,

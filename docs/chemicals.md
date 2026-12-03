@@ -42,11 +42,11 @@ For experiments involving multiple samples, `MultipleMixtureCreator` can introdu
 ```python
 from vimms.Chemicals import MultipleMixtureCreator
 
-mm = MultipleMixtureCreator(master_list,
-                             group_list=["control", "case"],
-                             group_dict={"control": {},
-                                         "case": {"missing_probability": 0.1,
-                                                  "changing_probability": 0.2}})
+mm = MultipleMixtureCreator(
+    chemicals,
+    group_list=["control", "case"],
+    group_dict={"case": {"missing_probability": 0.1, "changing_probability": 0.2}},
+)
 mixtures = mm.generate_chemical_lists()
 ```
 

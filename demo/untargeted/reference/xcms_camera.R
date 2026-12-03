@@ -9,15 +9,20 @@ set.seed(42)
 samples <- read.csv(file.path(args[1], "samples.csv"), stringsAsFactors = FALSE)
 files <- file.path(args[1], samples$file)
 stopifnot(all(file.exists(files)), !anyDuplicated(samples$sample_id))
-x <- xcmsSet(files, method = "centWave", ppm = 10, peakwidth = c(3, 16),
-             prefilter = c(3, 500), snthresh = 5, noise = 100, mzdiff = -0.001)
+# Simulated centroids have stable masses and no added instrumental noise.
+# ViMMS writes a one-count centroid in empty scans. Set the raw noise
+# threshold just above that floor when finding regions of interest.
+x <- xcmsSet(files, method = "centWave", ppm = 1, peakwidth = c(3, 16),
+             prefilter = c(3, 0), snthresh = 0, noise = 1.01,
+             firstBaselineCheck = FALSE, mzdiff = -0.001)
 sampclass(x) <- factor(samples$condition)
-x <- group(x, method = "density", bw = 1.5, mzwid = 0.002, minfrac = 0.3, minsamp = 1)
+x <- group(x, method = "density", bw = 1.5, mzwid = 0.0005, minfrac = 0.3, minsamp = 1)
 # Small drift in this fixture permits grouping directly on acquisition RT.
 a <- xsAnnotate(x, polarity = "positive", sample = NA)
 a <- groupFWHM(a, perfwhm = 0.6)
 a <- findIsotopes(a, ppm = 10, mzabs = 0.001)
-a <- groupCorr(a, cor_eic_th = 0.75, calcIso = TRUE)
+# Co-eluting compounds can share a peak shape but vary independently across injections.
+a <- groupCorr(a, calcCiS = FALSE, calcCaS = TRUE, cor_exp_th = 0.75, calcIso = TRUE)
 a <- findAdducts(a, polarity = "positive", ppm = 10, mzabs = 0.001)
 annotation <- getPeaklist(a)
 g <- groups(x)

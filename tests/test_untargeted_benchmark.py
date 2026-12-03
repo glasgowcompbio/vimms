@@ -93,10 +93,16 @@ def test_scoring_deliberate_errors(dataset):
 
 def test_shipped_export_and_reports(dataset, tmp_path):
     reference = Path(__file__).resolve().parents[1] / "demo/untargeted/reference/features.csv"
-    summary, _, ratios = score(dataset / "truth", reference, tmp_path)
-    assert summary["detected"] == len(pd.read_csv(reference)) == 474
-    assert summary["missed"] == 288 and summary["extra"] == 0
-    assert summary["ion_grouping"]["merged_pairs"] and summary["ion_grouping"]["split_pairs"]
+    summary, matches, ratios = score(dataset / "truth", reference, tmp_path)
+    assert summary["detected"] == len(pd.read_csv(reference)) == 762
+    assert summary["missed"] == summary["extra"] == 0
+    assert summary["alignment"]["recall"] == summary["alignment"]["precision"] == 1
+    # Check fine structure individually, even where multiple components fall
+    # inside the default 10 ppm scoring window.
+    observed = matches[matches.status == "observed"]
+    np.testing.assert_allclose(observed.mz_reported, observed.mz_true, rtol=1e-7, atol=0)
+    pair = observed[observed.compound_id.isin(["C03", "C06"])]
+    assert pair.groupby(["sample_id", "compound_group_id"]).compound_id.nunique().max() == 1
     assert ratios.set_index("compound_id").loc["C12", "case_n"] == 0
     for name in ["summary.json", "matches.csv", "quantification.csv"]:
         assert (tmp_path / name).stat().st_size > 0

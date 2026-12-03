@@ -48,7 +48,7 @@ To evaluate your own pipeline, substitute the path to its CSV for `demo/untarget
 
 ## Regenerate the XCMS/CAMERA reference
 
-The example used R 4.3.3, XCMS 4.0.0 and CAMERA 1.58.0. The script runs centWave, aligns across samples using density grouping, and groups related ions with CAMERA. It exports original apex times and integrated areas for measured peaks. The script records package versions using `sessionInfo()`.
+The example used R 4.3.3, XCMS 4.0.0 and CAMERA 1.58.0. The script detects chromatographic peaks with centWave and aligns them across samples by density grouping. CAMERA uses across-sample abundance correlation and isotope evidence to group co-eluting ions. The export contains original apex times and integrated areas for measured peaks. The script records package versions using `sessionInfo()`.
 
 ```sh
 Rscript demo/untargeted/reference/xcms_camera.R experiment/inputs features.csv
@@ -66,4 +66,16 @@ docker run --rm --network none -e OPENBLAS_NUM_THREADS=1 \
   Rscript /run_reference.R /inputs /output/features.csv
 ```
 
-With the supplied settings the export contains 474 matched observations, 288 missed ions, and no extras. On the matches, ion-grouping precision is 0.853 and recall is 0.530. These numbers describe this panel and processing configuration.
+### Recovering weak isotope peaks
+
+The initial XCMS run found 474 of 762 ion observations. Some fine isotope components lie only 0.00086 Da apart, and the weakest missed sodium isotope reaches about 1.6 counts. The generated centroids have stable masses and no added instrumental noise. For this fixture, the script uses a 1 ppm centWave mass window, 0.0005 Da alignment bins and a three-scan prefilter. It disables the signal-to-noise cutoff and first baseline check so weak traces can be integrated. During mass-trace detection it sets the raw noise threshold to 1.01 counts because ViMMS writes a one-count centroid in empty scans.
+
+| Processing settings | Matched observations | Missed | Extras |
+| --- | ---: | ---: | ---: |
+| Initial settings, 10 ppm extraction and 500-count prefilter | 474 | 288 | 0 |
+| Sensitive extraction, raw noise threshold of zero | 762 | 0 | 16 |
+| Shipped settings | 762 | 0 | 0 |
+
+All rows use seed 42 and the same 10 ppm and 3 s scoring tolerances. The middle run picked the empty-scan placeholder. For instrument data, set the extraction tolerance and noise thresholds from the mass stability and noise in those acquisitions.
+
+The same settings recovered 762 of 762 observations with zero extras on a second dataset generated with seed 2026. Alignment precision and recall were 1.0 on both datasets. On seed 42, CAMERA separated the co-eluting pair but split C11 across four groups, giving ion-grouping precision of 1.0 and recall of 0.912. On seed 2026 all matched ions were grouped correctly.

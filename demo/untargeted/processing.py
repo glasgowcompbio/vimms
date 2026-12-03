@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import numpy as np
 import pandas as pd
 
 from .generate_dataset import Dataset, ExperimentalDesign
 from .evaluation import compute_group_metrics
+from .join_aligner import match_peaks
 from .peak_picking import peak_table_from_ground_truth
 
 
@@ -148,32 +150,39 @@ def impute_missing_values(peaks: pd.DataFrame) -> pd.DataFrame:
     return peaks
 
 
-def compute_statistics(labeled: pd.DataFrame, dataset: Dataset) -> dict:
-    """Compute evaluation metrics for the aligned peaks.
+def compute_statistics(labeled: pd.DataFrame, dataset: Dataset, mz_tol=0.01, rt_tol=0.5) -> dict:
+    """Score aligned peaks against the observable truth for each sample.
 
-    Parameters
-    ----------
-    labeled:
-        Peak-level table with grouping labels from the aligner.
-    dataset:
-        Dataset object containing the ground-truth table.
-
-    Returns
-    -------
-    dict
-        Dictionary of computed metrics. Empty if ground truth is unavailable.
+    Match peaks one-to-one by m/z and retention time. Extra detections have
+    distinct true labels, and missed peaks have distinct predicted labels, so
+    spurious and missing cross-sample links count towards the pair metrics.
     """
     if dataset.ground_truth is None:
         return {}
 
-    gt_eval = dataset.ground_truth[
-        ["sample", "compound_id", "mz_apex", "rt_apex", "intensity"]
-    ].rename(columns={"mz_apex": "mz", "rt_apex": "rt"})
-    df_eval = labeled.merge(
-        gt_eval, on=["sample", "mz", "rt", "intensity"], how="left"
-    )
-    metrics = compute_group_metrics(df_eval, compound_col="compound_id", group_col="group")
-    return metrics
+    truth = dataset.ground_truth.reset_index(drop=True)
+    labeled = labeled.reset_index(drop=True)
+    compounds, compound_ids = pd.factorize(truth["compound_id"])
+    predicted, group_ids = pd.factorize(labeled["group"])
+    expected = np.arange(len(labeled)) + len(compound_ids)
+    unseen = np.ones(len(truth), dtype=bool)
+
+    for sample, peaks in labeled.groupby("sample"):
+        refs = truth[truth["sample"] == sample]
+        found, matched = match_peaks(
+            peaks[["mz", "rt"]].to_numpy(dtype=float),
+            refs[["mz_apex", "rt_apex"]].to_numpy(dtype=float),
+            mz_tol, rt_tol,
+        )
+        truth_indices = refs.index[matched]
+        expected[peaks.index[found]] = compounds[truth_indices]
+        unseen[truth_indices] = False
+
+    comparison = pd.DataFrame({
+        "compound_id": np.concatenate((expected, compounds[unseen])),
+        "group": np.concatenate((predicted, np.arange(unseen.sum()) + len(group_ids))),
+    })
+    return compute_group_metrics(comparison)
 
 
 def generate_report(metrics: dict) -> str:

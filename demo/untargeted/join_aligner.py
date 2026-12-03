@@ -1,65 +1,62 @@
+import numpy as np
 import pandas as pd
+from scipy.optimize import linear_sum_assignment
+
+
+def match_peaks(query, reference, mz_tol, rt_tol):
+    """Match as many (m/z, RT) pairs as possible, then minimise scaled distance.
+
+    Return positional indices into the two arrays. Each peak can occur once.
+    A tolerance of zero requires exact equality on that axis.
+    """
+    tolerances = np.asarray([mz_tol, rt_tol], dtype=float)
+    if not np.all(np.isfinite(tolerances) & (tolerances >= 0)):
+        raise ValueError("Peak tolerances must be finite and nonnegative")
+    differences = np.abs(query[:, None, :] - reference[None, :, :])
+    allowed = (differences <= tolerances).all(axis=2)
+    distances = (differences / np.where(tolerances == 0, 1, tolerances)).sum(axis=2)
+    # Each legal distance is at most two. One forbidden match must cost more
+    # than all legal matches combined, even for a rectangular assignment.
+    penalty = 2 * min(allowed.shape) + 1
+    rows, cols = linear_sum_assignment(np.where(allowed, distances, penalty))
+    keep = allowed[rows, cols]
+    return rows[keep], cols[keep]
 
 
 def join_align(
-    peaks: pd.DataFrame,
-    mz_tol: float,
-    rt_tol: float,
-    return_labels: bool = False,
-) -> pd.DataFrame:
-    """Align peaks across samples based on m/z and RT tolerances.
+    peaks: pd.DataFrame, mz_tol: float, rt_tol: float, return_labels: bool = False
+) -> pd.DataFrame | tuple[pd.DataFrame, pd.DataFrame]:
+    """Align samples by m/z and RT with at most one peak per sample per group.
 
-    Parameters
-    ----------
-    peaks : pd.DataFrame
-        Table containing ``sample``, ``mz``, ``rt`` and ``intensity`` columns.
-    mz_tol : float
-        Absolute m/z tolerance for grouping peaks.
-    rt_tol : float
-        Absolute retention time tolerance for grouping peaks.
-    return_labels : bool, optional
-        If ``True``, also return the input peaks with a ``group`` column
-        describing the assigned alignment group.
-
-    Returns
-    -------
-    pd.DataFrame
-        An intensity table with groups as rows and samples as columns. If
-        ``return_labels`` is ``True`` a tuple ``(aligned, peaks)`` is returned
-        where ``peaks`` contains the assigned ``group`` for each row.
+    Compare each sample to the existing group centroids in one assignment.
+    Return the intensity matrix and, if requested, the original peaks with group IDs.
     """
     required = {"sample", "mz", "rt", "intensity"}
     if not required <= set(peaks.columns):
         raise ValueError(f"Input peaks must contain columns {required}")
 
-    peaks = peaks.copy().sort_values(["mz", "rt"]).reset_index(drop=True)
-    groups: list[dict] = []
-    group_ids: list[int] = [-1] * len(peaks)
+    if peaks["sample"].isna().any():
+        raise ValueError("Every peak needs a sample name")
 
-    for idx, row in peaks.iterrows():
-        assigned = False
-        for gid, g in enumerate(groups):
-            if abs(row["mz"] - g["mz"]) <= mz_tol and abs(row["rt"] - g["rt"]) <= rt_tol:
-                n = g["n"] + 1
-                g["mz"] = (g["mz"] * g["n"] + row["mz"]) / n
-                g["rt"] = (g["rt"] * g["n"] + row["rt"]) / n
-                g["n"] = n
-                group_ids[idx] = gid
-                assigned = True
-                break
-        if not assigned:
-            groups.append({"mz": row["mz"], "rt": row["rt"], "n": 1})
-            group_ids[idx] = len(groups) - 1
+    peaks = peaks.sort_values(["mz", "rt"], kind="stable").reset_index(drop=True)
+    labels = np.empty(len(peaks), dtype=int)
+    sums = np.empty((0, 2))
+    counts = np.empty(0, dtype=int)
+    for _, sample in peaks.groupby("sample", sort=True):
+        points = sample[["mz", "rt"]].to_numpy(dtype=float)
+        matched, groups = match_peaks(points, sums / counts[:, None], mz_tol, rt_tol)
+        sums[groups] += points[matched]
+        counts[groups] += 1
+        labels[sample.index[matched]] = groups
 
-    peaks["group"] = group_ids
-    aligned = peaks.pivot_table(
-        index="group",
-        columns="sample",
-        values="intensity",
-        aggfunc="max",
-        fill_value=0,
-    ).sort_index()
+        new = np.ones(len(points), dtype=bool)
+        new[matched] = False
+        labels[sample.index[new]] = np.arange(len(sums), len(sums) + new.sum())
+        sums = np.vstack((sums, points[new]))
+        counts = np.concatenate((counts, np.ones(new.sum(), dtype=int)))
 
+    peaks["group"] = labels
+    aligned = peaks.pivot(index="group", columns="sample", values="intensity").fillna(0)
     if return_labels:
         return aligned, peaks
     return aligned

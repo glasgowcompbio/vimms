@@ -20,7 +20,9 @@ class BaseColumnDriftModel(metaclass=ABCMeta):
     def make_column(self, dataset):
         """Return a ``LinearColumn`` with drift for ``dataset``."""
         intercept, scale = self._sample_drift()
-        return LinearColumn.from_fixed_offsets(dataset, self.noise_sd, intercept, scale - 1.0)
+        return LinearColumn.from_fixed_offsets(
+            dataset, self.noise_sd, intercept, scale - 1.0, rng=self._rng
+        )
 
 
 class SimulatedDriftModel(BaseColumnDriftModel):

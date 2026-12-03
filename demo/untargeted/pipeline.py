@@ -72,14 +72,16 @@ class BasePipeline(ABC):
             peaks, self.mz_tol, self.rt_tol, return_labels=True
         )
 
+        samples = [name for group in self.dataset.design.samples.values() for name in group]
+        aligned = aligned.reindex(columns=aligned.columns.union(samples, sort=False), fill_value=0)
         grouped = self.group_peaks(aligned)
         identified = self.identify(grouped)
         annotated = self.annotate(identified)
         normalized = self.normalize(annotated)
-        _ = self.impute(normalized)
+        processed = self.impute(normalized)
 
-        metrics = compute_statistics(labeled, self.dataset)
-        self.writer.write_all(peaks=peaks, aligned=aligned, metrics=metrics)
+        metrics = compute_statistics(labeled, self.dataset, self.mz_tol, self.rt_tol)
+        self.writer.write_all(peaks=peaks, aligned=processed, metrics=metrics)
         _ = generate_report(metrics)
         return metrics
 
@@ -121,12 +123,19 @@ def main(argv: list[str] | None = None) -> None:
 
     parser = argparse.ArgumentParser(description="Run the untargeted demo pipeline")
     parser.add_argument("--out-dir", type=Path, default=Path("./out"))
-    parser.add_argument("--use-rt-noise", action="store_true", help="Add RT noise to the synthetic dataset")
+    parser.add_argument(
+        "--use-rt-noise", action="store_true", help="Add RT noise to the synthetic dataset"
+    )
+    parser.add_argument(
+        "--drift-seed", type=int, help="Seed retention-time drift across injections"
+    )
     parser.add_argument("--mz-tol", type=float, default=0.01)
     parser.add_argument("--rt-tol", type=float, default=0.5)
     args = parser.parse_args(argv)
 
-    dataset = generate_synthetic_dataset(args.out_dir, use_rt_noise=args.use_rt_noise)
+    dataset = generate_synthetic_dataset(
+        args.out_dir, use_rt_noise=args.use_rt_noise, drift_seed=args.drift_seed
+    )
     metrics = run_pipeline(dataset, args.out_dir, mz_tol=args.mz_tol, rt_tol=args.rt_tol)
     report_metrics(metrics)
 

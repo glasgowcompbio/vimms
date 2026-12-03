@@ -23,6 +23,9 @@ def compute_group_metrics(
     dict
         Dictionary with ``precision``, ``recall``, ``f1`` and ``ari`` keys.
     """
+    if peaks.empty:
+        return dict.fromkeys(("precision", "recall", "f1", "ari"), 0.0)
+
     labels_true = peaks[compound_col].to_numpy()
     labels_pred = peaks[group_col].to_numpy()
     tn, fp, fn, tp = pair_confusion_matrix(labels_true, labels_pred).ravel()

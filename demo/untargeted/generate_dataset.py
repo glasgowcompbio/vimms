@@ -6,11 +6,12 @@ for each sample using a simple Top-1 DDA controller and produces a ground
 truth table of the underlying peaks.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from vimms.Common import POSITIVE, PROTON_MASS
+from vimms.Common import POSITIVE, PROTON_MASS, ScanParameters
 from vimms.Controller import TopNController
 from vimms.Environment import Environment
 from vimms.MassSpec import IndependentMassSpectrometer
@@ -37,6 +38,14 @@ class Dataset:
     mgf_file: Optional[Path] = None
 
 
+class AcquiredSamples(dict):
+    """Chemical lists keyed by sample, with the MS1 times at which each chemical appeared."""
+
+    def __init__(self):
+        super().__init__()
+        self.ms1_times = {}
+
+
 def create_design(n_samples_per_group: int = 5) -> ExperimentalDesign:
     """Return an experimental design with case and control groups."""
 
@@ -57,6 +66,24 @@ def setup_simulation(
     return chemicals, design
 
 
+def _protonated_mz(chem, rt):
+    offset = chem.chromatogram.get_relative_mz(rt - chem.rt)
+    return chem.isotopes[0][0] + PROTON_MASS + offset
+
+
+def _observed_ms1_times(events):
+    times = defaultdict(list)
+    for event in events:
+        if event.ms_level != 1:
+            continue
+        # Another isotope or adduct can produce an event when M+H lies outside the scan.
+        mz = _protonated_mz(event.chem, event.query_rt)
+        params = event.scan_params
+        if params.get(ScanParameters.FIRST_MASS) <= mz <= params.get(ScanParameters.LAST_MASS):
+            times[event.chem].append(event.query_rt)
+    return times
+
+
 def generate_mzml_files(
     chemicals: list,
     design: ExperimentalDesign,
@@ -64,7 +91,7 @@ def generate_mzml_files(
     max_rt: int = 180,
     top_n: int = 1,
     column_params=None,
-) -> dict:
+) -> AcquiredSamples:
     """Generate an mzML file for each sample in ``design``.
 
     Parameters
@@ -81,31 +108,33 @@ def generate_mzml_files(
         Number of precursors to fragment in each cycle.
     column_params:
         Optional parameters for ``SimulatedDriftModel`` specifying
-        ``noise_sd``, ``intercept_params`` and ``linear_params``.
+        ``noise_sd``, ``intercept_params``, ``linear_params`` and ``random_state``.
 
     Returns
     -------
-    dict
-        Mapping sample names to the chemicals used for simulation.
+    AcquiredSamples
+        Chemical lists and recorded MS1 times for constructing observable ground truth.
     """
 
-    sample_chems = {}
+    drift = None
+    if column_params is not None:
+        intercept_mu, intercept_sd = column_params.get("intercept_params", (0.0, 5.0))
+        slope_offset, slope_sd = column_params.get("linear_params", (0.0, 0.001))
+        drift = SimulatedDriftModel(
+            intercept_mu=intercept_mu, intercept_sd=intercept_sd,
+            slope_mu=1.0 + slope_offset, slope_sd=slope_sd,
+            noise_sd=column_params.get("noise_sd", 0.1),
+            random_state=column_params.get("random_state"),
+        )
+
+    sample_chems = AcquiredSamples()
     for group, samples in design.samples.items():
         group_dir = out_dir / group
         group_dir.mkdir(parents=True, exist_ok=True)
         for sample in samples:
-            if column_params is not None:
-                drift = SimulatedDriftModel(
-                    intercept_mu=column_params.get("intercept_params", (0.0, 5.0))[0],
-                    intercept_sd=column_params.get("intercept_params", (0.0, 5.0))[1],
-                    slope_mu=1.0 + column_params.get("linear_params", (0.0, 0.001))[0],
-                    slope_sd=column_params.get("linear_params", (0.0, 0.001))[1],
-                    noise_sd=column_params.get("noise_sd", 0.1),
-                )
-                col = drift.make_column(chemicals)
-                sample_data = col.get_dataset()
-            else:
-                sample_data = chemicals
+            sample_data = chemicals
+            if drift is not None:
+                sample_data = drift.make_column(chemicals).get_dataset()
             ms = IndependentMassSpectrometer(POSITIVE, sample_data)
             controller = TopNController(
                 POSITIVE, top_n, 1, 10, 15, 1000
@@ -121,73 +150,71 @@ def generate_mzml_files(
             )
             env.run()
             sample_chems[sample] = sample_data
+            sample_chems.ms1_times[sample] = _observed_ms1_times(ms.fragmentation_events)
     return sample_chems
 
 
-def generate_ground_truth_table(
-    chemicals,
-    design: ExperimentalDesign,
-    per_sample_chems=None,
-) -> pd.DataFrame:
-    """Return a table describing the true peaks for each sample.
+def generate_ground_truth_table(chemicals, design, per_sample_chems=None):
+    """Describe protonated monoisotopic peaks for each sample.
 
-    Parameters
-    ----------
-    chemicals:
-        Base chemical list used when ``per_sample_chems`` is ``None``.
-    design:
-        Experimental design describing the samples.
-    per_sample_chems:
-        Optional mapping of sample name to a list of chemicals with RT drift
-        applied. When provided, ground truth retention times are taken from this
-        mapping instead of ``chemicals``.
+    With the sample mapping from ``generate_mzml_files``, report the observed peak bounds
+    and the strongest sampled point. Without acquisition data, report theoretical peaks.
     """
-
+    columns = ["sample", "compound_id", "mz_apex", "rt_apex", "intensity",
+               "mz_min", "mz_max", "rt_min", "rt_max"]
     records = []
-    for compound_id, chem in enumerate(chemicals):
-        mz = chem.mass + PROTON_MASS
-        base_rt_min = chem.get_min_rt()
-        base_rt_max = chem.get_max_rt()
-        for group_samples in design.samples.values():
-            for sample in group_samples:
-                s_chem = chem if per_sample_chems is None else per_sample_chems[sample][compound_id]
-                rt_apex = s_chem.get_apex_rt()
-                rt_min = s_chem.get_min_rt() if per_sample_chems else base_rt_min
-                rt_max = s_chem.get_max_rt() if per_sample_chems else base_rt_max
-                records.append(
-                    {
-                        "sample": sample,
-                        "compound_id": compound_id,
-                        "mz_apex": mz,
-                        "rt_apex": rt_apex,
-                        "intensity": s_chem.max_intensity,
-                        "mz_min": mz - 0.01,
-                        "mz_max": mz + 0.01,
-                        "rt_min": rt_min,
-                        "rt_max": rt_max,
-                    }
-                )
-    return pd.DataFrame.from_records(records)
+    observed = isinstance(per_sample_chems, AcquiredSamples)
+    for samples in design.samples.values():
+        for sample in samples:
+            sample_data = chemicals if per_sample_chems is None else per_sample_chems[sample]
+            for compound_id, chem in enumerate(sample_data):
+                protonated = dict(chem.adducts.get(POSITIVE, [])).get("M+H", 0)
+                abundance = chem.isotopes[0][1]
+                if not protonated or not abundance:
+                    continue
+                chrom = chem.chromatogram
+                if not observed:
+                    rt_min, rt_max, apex = chem.get_min_rt(), chem.get_max_rt(), chem.get_apex_rt()
+                else:
+                    times = per_sample_chems.ms1_times[sample].get(chem, [])
+                    if not times:
+                        continue
+                    rt_min, rt_max = min(times), max(times)
+                    apex = max(times, key=lambda rt: chrom.get_relative_intensity(rt - chem.rt))
+                offset = apex - chem.rt
+                mz = _protonated_mz(chem, apex)
+                intensity = chem.max_intensity * protonated * abundance
+                intensity *= chrom.get_relative_intensity(offset)
+                records.append((sample, compound_id, mz, apex, intensity,
+                                mz - 0.01, mz + 0.01, rt_min, rt_max))
+    return pd.DataFrame.from_records(records, columns=columns)
 
 
 def write_ground_truth_mgf(chemicals: list, out_file: Path) -> None:
-    """Write a simple MGF file of MS2 spectra for each chemical."""
+    """Write apex reference spectra for monoisotopic protonated precursors."""
+
+    ms = IndependentMassSpectrometer(POSITIVE, chemicals)
 
     with open(out_file, "w") as f:
         for compound_id, chem in enumerate(chemicals):
             if not chem.children:
                 continue
-            pepmass = chem.mass + PROTON_MASS
+            adduct_names = [name for name, _ in chem.adducts.get(POSITIVE, [])]
+            if "M+H" not in adduct_names:
+                continue
+            adduct = adduct_names.index("M+H")
             rt_apex = chem.get_apex_rt()
+            pepmass = _protonated_mz(chem, rt_apex)
 
             f.write("BEGIN IONS\n")
             f.write(f"TITLE=compound_{compound_id}\n")
             f.write(f"PEPMASS={pepmass:.5f}\n")
             f.write("CHARGE=1+\n")
             f.write(f"RTINSECONDS={rt_apex:.2f}\n")
+            precursor_intensity = ms._get_intensity_ms1(chem, rt_apex, 0, adduct)
             for frag in chem.children:
-                mz = frag.isotopes[0][0]
-                intensity = chem.max_intensity * frag.prop_ms2_mass
+                mz = ms.get_ms2_peaks_from_chemical(frag, 0, adduct)
+                intensity = ms._get_intensity_ms2(frag, precursor_intensity)
                 f.write(f"{mz:.5f} {intensity:.1f}\n")
             f.write("END IONS\n")
 
@@ -202,6 +229,7 @@ def generate_synthetic_dataset(
     noise_sd: float = 0.1,
     intercept_params: tuple[float, float] = (0.0, 5.0),
     linear_params: tuple[float, float] = (0.0, 0.001),
+    drift_seed: int | None = None,
 ) -> Dataset:
     """Generate a synthetic dataset and return a :class:`Dataset` object."""
 
@@ -214,6 +242,7 @@ def generate_synthetic_dataset(
             "noise_sd": noise_sd,
             "intercept_params": intercept_params,
             "linear_params": linear_params,
+            "random_state": drift_seed,
         }
 
     sample_chems = generate_mzml_files(
@@ -228,7 +257,7 @@ def generate_synthetic_dataset(
     gt = generate_ground_truth_table(
         chemicals,
         design,
-        per_sample_chems=sample_chems if use_rt_noise else None,
+        per_sample_chems=sample_chems,
     )
     gt_file = out_dir / "ground_truth.csv"
     gt.to_csv(gt_file, index=False)

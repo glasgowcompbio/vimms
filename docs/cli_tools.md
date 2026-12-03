@@ -7,7 +7,8 @@ The `vimms/scripts` directory provides helper scripts for common tasks. They can
 Runs grid searches over controller parameters and evaluates each run with OpenMS. Results summarise coverage and intensity. Example usage:
 
 ```bash
-python -m vimms.scripts.openms_optimise --mzml input.mzML --out-dir results
+python -m vimms.scripts.openms_optimise input.mzML --out_dir results \
+    --openms_dir /path/to/OpenMS/bin --openms_ini_file batch_files/FeatureFinderCentroided.ini
 ```
 
 ## openms_evaluate.py

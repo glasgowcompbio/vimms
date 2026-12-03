@@ -4,8 +4,7 @@ import numpy as np
 def discrete_draw(p):
     # samples a discrete number based on a vector of probabilities
     probs = [float(z) / sum(p) for z in p]
-    # rv = np.random.multinomial(1, probs)
-    return int(np.where(np.random.multinomial(1, probs) == 1)[0])
+    return int(np.random.multinomial(1, probs).argmax())
 
 
 def Restricted_Crp(alpha, previous_counts, previous_ms2, len_current_ms2):

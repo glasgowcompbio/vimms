@@ -6,12 +6,11 @@ import pysmiles
 from vimms.mass_spec_utils.library_matching.gnps import load_mgf
 
 from vimms.Chemicals import KnownChemical, UnknownChemical, DatabaseCompound
-from vimms.Common import create_if_not_exist, ATOM_MASSES, POSITIVE, ADDUCT_TERMS
-from vimms.MassSpecUtils import adduct_transformation
+from vimms.Common import create_if_not_exist, ATOM_MASSES, POSITIVE, get_adduct_terms
+from vimms.MassSpecUtils import adduct_transformation, get_mz_msn
 
 # Constants for write_msp
 COLLISION_ENERGY = "25"
-IONIZATION = "Positive"
 SKIP_RT = False
 
 
@@ -51,13 +50,14 @@ def write_msp(
     pos = 0
 
     for chem in chemical_list:
-        if all_isotopes:
-            use_isotopes = range(len(chem.isotopes))
-        else:
-            use_isotopes = [0]
-        for which_isotope in use_isotopes:
-            for ionisation_mode in ion_mode:
-                for which_adduct in range(len(chem.adducts[ionisation_mode])):
+        for ionisation_mode in ion_mode:
+            for adduct, proportion in chem.adducts.get(ionisation_mode, []):
+                envelope = chem.get_isotopes_for_adduct(adduct)
+                selected_peaks = envelope if all_isotopes else envelope[:1]
+                mul, add = get_adduct_terms(adduct)
+                for which_isotope, (neutral_mz, isotope_proportion, _) in enumerate(
+                    selected_peaks
+                ):
                     if isinstance(chem, KnownChemical):
                         name = (
                             "NAME: "
@@ -84,17 +84,14 @@ def write_msp(
                         raise NotImplementedError()
                     outln = packline(outln, name)
 
-                    mz = chem.isotopes[which_isotope][0]
-                    adduct = chem.adducts[ionisation_mode][which_adduct][0]
-                    mul, add = ADDUCT_TERMS[adduct]
-                    mz = adduct_transformation(mz, mul, add)
+                    mz = adduct_transformation(neutral_mz, mul, add)
                     outln = packline(outln, "PRECURSORMZ: " + decimal_to_string(mz, 2))
                     outln = packline(
                         outln,
                         "PRECURSORTYPE: "
                         + "["
-                        + chem.adducts[ionisation_mode][which_adduct][0]
-                        + "]+",
+                        + adduct
+                        + ("]+" if ionisation_mode == POSITIVE else "]-"),
                     )
                     if isinstance(chem, KnownChemical):
                         outln = packline(outln, "FORMULA: " + chem.formula.formula_string)
@@ -106,23 +103,17 @@ def write_msp(
                     outln = packline(
                         outln,
                         "INTENSITY: "
-                        + decimal_to_string(
-                            chem.isotopes[which_isotope][1]
-                            * chem.adducts[ionisation_mode][which_adduct][1]
-                            * chem.max_intensity
-                        ),
+                        + decimal_to_string(isotope_proportion * proportion * chem.max_intensity),
                     )
-                    outln = packline(outln, "IONMODE: " + IONIZATION)
+                    outln = packline(outln, "IONMODE: " + ionisation_mode)
                     outln = packline(outln, "COLLISIONENERGY: " + COLLISION_ENERGY)
                     outln = packline(outln, "Num Peaks: " + str(len(chem.children)))
                     for msn in chem.children:
                         mz = msn.isotopes[0][0]
-                        adduct = chem.adducts[ionisation_mode][which_adduct][0]
-                        mul, add = ADDUCT_TERMS[adduct]
-                        msn_mz = adduct_transformation(mz, mul, add)
+                        msn_mz = get_mz_msn(mz, mul, add, envelope, which_isotope)
                         msn_peak = (
-                            chem.isotopes[which_isotope][1]
-                            * chem.adducts[ionisation_mode][which_adduct][1]
+                            isotope_proportion
+                            * proportion
                             * chem.max_intensity
                             * 1
                             * msn.prop_ms2_mass
@@ -146,6 +137,8 @@ def write_msp(
 
 def smiles_to_formula(smiles_string):
     """Safely convert a SMILES string into a chemical formula."""
+    if not isinstance(smiles_string, str) or not smiles_string.strip():
+        return None
     try:
         mol = pysmiles.read_smiles(smiles_string, explicit_hydrogen=True)
     except Exception:
@@ -171,7 +164,7 @@ def smiles_to_formula(smiles_string):
             chem_formula += atom
         else:
             chem_formula += f"{atom}{count}"
-    return chem_formula
+    return chem_formula or None
 
 
 def mgf_to_database(mgf_file, id_field="SPECTRUMID"):
@@ -182,7 +175,7 @@ def mgf_to_database(mgf_file, id_field="SPECTRUMID"):
     records = load_mgf(mgf_file, id_field=id_field)
     database = []
     for key, record in records.items():
-        chemical_formula = smiles_to_formula(record.metadata["SMILES"])
+        chemical_formula = smiles_to_formula(record.metadata.get("SMILES"))
         record.metadata["CHEMICAL_FORMULA"] = chemical_formula
         if chemical_formula is None:
             # Skip entries with unparseable SMILES strings.  They are not

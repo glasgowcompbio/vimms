@@ -17,11 +17,16 @@ import statsmodels.api as sm
 from loguru import logger
 
 from vimms.mass_spec_utils.data_import.mzml import MZMLFile
-from vimms.mass_spec_utils.data_import.mzmine import load_picked_boxes, map_boxes_to_scans, PickedBox
+from vimms.mass_spec_utils.data_import.mzmine import (
+    load_picked_boxes,
+    map_boxes_to_scans,
+    PickedBox,
+)
 from vimms.mass_spec_utils.library_matching.spectrum import SpectralRecord
 
 from vimms.Common import path_or_mzml
 from vimms.PeakPicking import MZMineParams
+from vimms.PeakPicking import pick_aligned_peaks as pick_aligned_peaks  # noqa: F401 (public API)
 from vimms.Box import Point, Interval, GenericBox, LineSweeper
 from vimms.scripts.check_ms2_matches import aligned_row_to_spectral_record, row_to_spectral_record
 

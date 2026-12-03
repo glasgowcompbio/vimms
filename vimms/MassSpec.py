@@ -9,7 +9,7 @@ from vimms.Common import (
     DEFAULT_SCAN_TIME_DICT,
     INITIAL_SCAN_ID,
     ScanParameters,
-    ADDUCT_TERMS,
+    get_adduct_terms,
     PEAKS_MZ_IDX,
     PEAKS_INTENSITY_IDX,
     PEAKS_MS1_INTENSITY_IDX,
@@ -819,6 +819,8 @@ class IndependentMassSpectrometer:
             isolated_chems, isolated_which_adducts, isolated_which_isotopes
         ):
 
+            if chemical.children is None:
+                continue
             ms1_intensity = self._get_intensity_ms1(
                 chemical, query_rt, which_isotope, which_adduct
             )
@@ -938,8 +940,8 @@ class IndependentMassSpectrometer:
         precursor_mz = None
         if use_ms_level == 2:
             parents_intensity = peaks[:, PEAKS_MS1_INTENSITY_IDX]
-            parent_adduct = peaks[:, PEAKS_WHICH_ISOTOPE_IDX]
-            parent_isotope = peaks[:, PEAKS_WHICH_ADDUCT_IDX]
+            parent_adduct = peaks[:, PEAKS_WHICH_ADDUCT_IDX]
+            parent_isotope = peaks[:, PEAKS_WHICH_ISOTOPE_IDX]
             precursor_mz = params.get(ScanParameters.PRECURSOR_MZ)
 
         frag = ScanEvent(
@@ -985,11 +987,9 @@ class IndependentMassSpectrometer:
 
     def _get_intensity_ms1(self, chemical, query_rt, which_isotope, which_adduct):
         assert chemical.ms_level == 1
-        intensity = (
-            chemical.isotopes[which_isotope][1]
-            * self._get_adducts(chemical)[which_adduct][1]
-            * chemical.max_intensity
-        )
+        adduct, proportion = self._get_adducts(chemical)[which_adduct]
+        envelope = chemical.get_isotopes_for_adduct(adduct)
+        intensity = envelope[which_isotope][1] * proportion * chemical.max_intensity
         return intensity * chemical.chromatogram.get_relative_intensity(query_rt - chemical.rt)
 
     def _get_intensity_ms2(self, chemical, ms1_intensity):
@@ -1003,15 +1003,15 @@ class IndependentMassSpectrometer:
     def get_ms2_peaks_from_chemical(self, chemical, which_isotope, which_adduct):
         ms1_parent = chemical
         while ms1_parent.ms_level != 1:
-            ms1_parent = chemical.parent
-        ms1_parent_isotopes = ms1_parent.isotopes
+            ms1_parent = ms1_parent.parent
 
         # TODO: Potential improve how the isotope spectra are generated
         mz = chemical.isotopes[0][0]
-        parent_adduct = chemical.parent.adducts[self.ionisation_mode]
+        parent_adduct = ms1_parent.adducts[self.ionisation_mode]
         adduct = parent_adduct[which_adduct][0]
-        mul, add = ADDUCT_TERMS[adduct]
+        mul, add = get_adduct_terms(adduct)
 
+        ms1_parent_isotopes = ms1_parent.get_isotopes_for_adduct(adduct)
         mz_value = get_mz_msn(mz, mul, add, ms1_parent_isotopes, which_isotope)
         return mz_value
 
@@ -1042,9 +1042,9 @@ class IndependentMassSpectrometer:
         chrom = chemical.chromatogram
         chrom_type = chrom.get_chrom_type()
 
-        mz = chemical.isotopes[which_isotope][0]
         adduct = chemical.adducts[self.ionisation_mode][which_adduct][0]
-        mul, add = ADDUCT_TERMS[adduct]
+        mz = chemical.get_isotopes_for_adduct(adduct)[which_isotope][0]
+        mul, add = get_adduct_terms(adduct)
 
         try:
             rts = chrom.rts

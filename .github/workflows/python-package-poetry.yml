@@ -5,6 +5,9 @@ on: [push]
 jobs:
   build-linux:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        install: [base, extras]
     steps:
     - uses: actions/checkout@v3
     - name: Set up Python 3.11
@@ -13,9 +16,18 @@ jobs:
         python-version: '3.11'
     - name: Install Poetry
       run: pip install poetry==2.1.3
-    - name: Install dependencies
-      run: poetry install --no-interaction --no-root
+    - name: Install base package
+      if: matrix.install == 'base'
+      run: |
+        poetry install --no-interaction
+        poetry run python -c "from importlib.util import find_spec; assert find_spec('pyopenms') is None and find_spec('ms_deisotope') is None"
+    - name: Install package with analysis backends
+      if: matrix.install == 'extras'
+      run: |
+        poetry install --no-interaction --all-extras
+        poetry run python -c "import pyopenms, ms_deisotope"
     - name: Lint with flake8
+      if: matrix.install == 'base'
       run: poetry run flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics && poetry run flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
     - name: Test with pytest
       run: poetry run pytest

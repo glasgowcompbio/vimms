@@ -1164,35 +1164,34 @@ def make_roi(input_file, roi_params):
 
     from vimms.MassSpec import Scan  # import in fn. body to avoid circular import
 
-    run = pymzml.run.Reader(
+    scan_id = 0
+    roi_builder = RoiBuilder(roi_params)
+    with pymzml.run.Reader(
         input_file,
         MS1_Precision=5e-6,
         extraAccessions=[("MS:1000016", ["value", "unitName"])],
         obo_version="4.0.1",
-    )
+    ) as run:
+        for spectrum in run:
+            ms_level = 1
+            if spectrum["ms level"] == ms_level:
+                current_ms1_scan_rt, units = spectrum.scan_time
 
-    scan_id = 0
-    roi_builder = RoiBuilder(roi_params)
-    for i, spectrum in enumerate(run):
-        ms_level = 1
-        if spectrum["ms level"] == ms_level:
-            current_ms1_scan_rt, units = spectrum.scan_time
+                # check that ms1 scan (in seconds) is within bound
+                if units == "minute":
+                    current_ms1_scan_rt *= 60.0
+                if current_ms1_scan_rt < roi_params.start_rt:
+                    continue
+                if current_ms1_scan_rt > roi_params.stop_rt:
+                    break
 
-            # check that ms1 scan (in seconds) is within bound
-            if units == "minute":
-                current_ms1_scan_rt *= 60.0
-            if current_ms1_scan_rt < roi_params.start_rt:
-                continue
-            if current_ms1_scan_rt > roi_params.stop_rt:
-                break
+                # get the raw peak data from spectrum
+                mzs, intensities = spectrum_to_arrays(spectrum)
 
-            # get the raw peak data from spectrum
-            mzs, intensities = spectrum_to_arrays(spectrum)
-
-            # update the ROI construction based on the new scan
-            scan = Scan(scan_id, mzs, intensities, ms_level, current_ms1_scan_rt)
-            roi_builder.update_roi(scan)
-            scan_id += 1
+                # update the ROI construction based on the new scan
+                scan = Scan(scan_id, mzs, intensities, ms_level, current_ms1_scan_rt)
+                roi_builder.update_roi(scan)
+                scan_id += 1
 
     good_roi = roi_builder.get_good_rois()
     return good_roi

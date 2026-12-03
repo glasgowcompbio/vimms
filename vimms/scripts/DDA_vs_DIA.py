@@ -3,7 +3,6 @@ import os
 from collections import defaultdict
 from os.path import exists
 
-import ipyparallel as ipp
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -12,7 +11,6 @@ from loguru import logger
 from vimms.mass_spec_utils.data_import.mzml import MZMLFile
 from vimms.mass_spec_utils.data_processing.mzmine import pick_peaks
 from vimms.mass_spec_utils.library_matching.spec_libraries import SpectralLibrary
-from matplotlib_venn import venn3
 from scipy.stats import ttest_ind
 from tqdm.auto import tqdm
 
@@ -73,6 +71,8 @@ def run_experiment(result_folder, sample_list, controller_names, experiment_para
 
     run_serial = True
     if parallel:  # Try to run the controllers in parallel. If fails, then run it serially
+        import ipyparallel as ipp
+
         logger.warning("Running controllers in parallel, please wait ...")
         run_serial = False
         try:
@@ -1379,7 +1379,7 @@ def matched_spectra_as_df(base_folder, methods):
                 row["precursor_mz"] = k.precursor_mz
                 row.update((spec.metadata))
                 if row["names"][0] == "Unknown":
-                    row["names"] = np.NaN
+                    row["names"] = np.nan
                 else:
                     row["names"] = row["names"][0]
                 scores.append(row)
@@ -1824,6 +1824,8 @@ def get_annotated_peaks(hit_prop_df, threshold, selected_methods):
 
 
 def venn_diagram(hit_prop_df, methods, threshold, out_file=None):
+    from matplotlib_venn import venn3
+
     plt.rcParams.update({"font.size": 20})
 
     s1a, s2a, s3a, unique_peaks_1a, unique_peaks_2a, unique_peaks_3a = get_annotated_peaks(

@@ -3,8 +3,6 @@ from collections import deque
 from typing import Iterable, List, Tuple
 
 import numpy as np
-import pyopenms as oms
-from ms_deisotope.deconvolution import deconvolute_peaks
 
 from vimms.Common import C13_MZ_DIFF, NATURAL_ISOTOPES, ELECTRON_MASS
 
@@ -57,8 +55,8 @@ class Deisotoper:
             if assigned[idx]:
                 continue
             mz = mzs[idx]
-            charge = self._guess_charge(mzs, mz, idx)
-            cluster_indices = self._grow_cluster(mzs, intensities, idx, charge)
+            charge = self._guess_charge(mzs, mz, idx, assigned)
+            cluster_indices = self._grow_cluster(mzs, intensities, idx, charge, assigned)
 
             if len(cluster_indices) >= self.min_isotopes:
                 for ci in cluster_indices:
@@ -73,13 +71,13 @@ class Deisotoper:
 
         return clusters
 
-    def _guess_charge(self, mzs: np.ndarray, mz: float, idx: int) -> int:
+    def _guess_charge(self, mzs: np.ndarray, mz: float, idx: int, assigned: np.ndarray) -> int:
         # Prefer charge assignments that match the 13C spacing.
         best_charge = None
         best_error = None
         for charge in range(1, self.max_charge + 1):
             target = mz + C13_MZ_DIFF / charge
-            match_idx = self._find_peak(mzs, target, idx + 1)
+            match_idx = self._find_peak(mzs, target, idx + 1, assigned)
             if match_idx is None:
                 continue
             error = self._ppm_error(mzs[match_idx], target)
@@ -92,7 +90,7 @@ class Deisotoper:
         best_charge = 1
         best_match = None
         for charge in range(1, self.max_charge + 1):
-            match = self._find_isotope_peak(mzs, idx + 1, mz, charge, isotope_idx=1)
+            match = self._find_isotope_peak(mzs, idx + 1, mz, charge, assigned)
             if match is None:
                 continue
             _, _, delta = match
@@ -102,7 +100,12 @@ class Deisotoper:
         return best_charge
 
     def _grow_cluster(
-        self, mzs: np.ndarray, intensities: np.ndarray, start_idx: int, charge: int
+        self,
+        mzs: np.ndarray,
+        intensities: np.ndarray,
+        start_idx: int,
+        charge: int,
+        assigned: np.ndarray,
     ) -> List[int]:
         # Build a connected component of peaks linked by any single-isotope mass
         # difference. This avoids splitting fine-structure isotope patterns into
@@ -117,7 +120,7 @@ class Deisotoper:
 
             for diff in self.isotope_mass_diffs:
                 target = current_mz + diff / charge
-                match_idx = self._find_peak(mzs, target, current_idx + 1)
+                match_idx = self._find_peak(mzs, target, current_idx + 1, assigned)
                 if match_idx is None or match_idx in cluster:
                     continue
 
@@ -133,12 +136,12 @@ class Deisotoper:
         return sorted(cluster)
 
     def _find_isotope_peak(
-        self, mzs: np.ndarray, start_idx: int, base_mz: float, charge: int, isotope_idx: int
+        self, mzs: np.ndarray, start_idx: int, base_mz: float, charge: int, assigned: np.ndarray
     ) -> Tuple[int, float, float] | None:
         best = None
         for diff in self.isotope_mass_diffs:
-            target = base_mz + (diff / charge) * isotope_idx
-            match_idx = self._find_peak(mzs, target, start_idx)
+            target = base_mz + diff / charge
+            match_idx = self._find_peak(mzs, target, start_idx, assigned)
             if match_idx is None:
                 continue
             delta = abs(mzs[match_idx] - target)
@@ -146,33 +149,12 @@ class Deisotoper:
                 best = (match_idx, diff, delta)
         return best
 
-    def _find_peak(self, mzs: np.ndarray, target: float, start_idx: int) -> int | None:
-        if start_idx >= len(mzs):
-            return None
-        left = start_idx
-        right = len(mzs) - 1
-        while left <= right:
-            mid = (left + right) // 2
-            if mzs[mid] < target:
-                left = mid + 1
-            else:
-                right = mid - 1
-        candidates = []
-        for idx in (left - 2, left - 1, left, left + 1, left + 2):
-            if start_idx <= idx < len(mzs):
-                candidates.append(idx)
-
-        best_idx = None
-        best_error = None
-        for idx in candidates:
-            error = self._ppm_error(mzs[idx], target)
-            if error > self.ppm_tolerance:
-                continue
-            if best_error is None or error < best_error:
-                best_error = error
-                best_idx = idx
-
-        return best_idx
+    def _find_peak(self, mzs, target, start_idx, assigned):
+        tolerance = target * self.ppm_tolerance * 1e-6
+        left = max(start_idx, mzs.searchsorted(target - tolerance))
+        right = mzs.searchsorted(target + tolerance, side="right")
+        available = (idx for idx in range(left, right) if not assigned[idx])
+        return min(available, key=lambda idx: abs(mzs[idx] - target), default=None)
 
     @staticmethod
     def _ppm_error(mz: float, target: float) -> float:
@@ -218,11 +200,17 @@ def deisotope_with_ms_deisotope(
     if peaks_array.size == 0:
         return []
 
-    return deconvolute_peaks(
-        peaks_array,
+    import ms_deisotope
+
+    model = getattr(ms_deisotope, averagine.replace("-", "_"), None)
+    if not isinstance(model, ms_deisotope.Averagine):
+        raise ValueError(f"Unknown ms-deisotope averagine model '{averagine}'")
+
+    return ms_deisotope.deconvolute_peaks(
+        (peaks_array[:, 0], peaks_array[:, 1]),
         charge_range=charge_range,
-        averagine=averagine,
-        ms1_tolerance=ms1_tolerance,
+        averagine=model,
+        error_tolerance=ms1_tolerance * 1e-6,
     )
 
 
@@ -270,6 +258,8 @@ def deisotope_with_pyopenms(
     if peaks_array.size == 0:
         return None, np.array([]), np.array([])
 
+    import pyopenms as oms
+
     spectrum = oms.MSSpectrum()
     spectrum.set_peaks((peaks_array[:, 0], peaks_array[:, 1]))
     spectrum.sortByPosition()
@@ -313,13 +303,15 @@ def deadduct_with_pyopenms(
             OpenMS form examples: "H:+:0.4", "Na:+:0.25".
         max_charge: maximum charge to consider.
         ppm_tolerance: approximate mass tolerance used for matching (ppm).
-            OpenMS MetaboliteFeatureDeconvolution uses a global Da tolerance; we approximate it at the
-            median m/z of the input features.
+            OpenMS MetaboliteFeatureDeconvolution uses a global Da tolerance. We approximate it at
+            the median m/z of the input features.
         keep_only_backbone: if True, return only the representative (backbone) features.
 
     Returns:
         De-adducted pyopenms FeatureMap with neutral masses (charge set to 0).
     """
+    import pyopenms as oms
+
     reference_mz = _reference_mz(feature_map)
     negative_mode = _infer_negative_mode(feature_map, adducts)
     feature_map_in = _feature_map_with_charge(feature_map, negative_mode)
@@ -372,7 +364,9 @@ def _infer_negative_mode(feature_map, adducts: List[str] | None) -> bool:
         return True
     if inferred == {"+"} or not inferred:
         return False
-    raise ValueError(f"Unable to infer polarity from adducts: mixed charge signs {sorted(inferred)}")
+    raise ValueError(
+        f"Unable to infer polarity from adducts: mixed charge signs {sorted(inferred)}"
+    )
 
 
 def _charge_signs_from_adducts(adducts: List[str] | None) -> set[str]:
@@ -396,6 +390,8 @@ def _charge_signs_from_adducts(adducts: List[str] | None) -> set[str]:
 
 
 def _feature_map_with_charge(feature_map, negative_mode: bool):
+    import pyopenms as oms
+
     feature_map_in = oms.FeatureMap()
     for feature in feature_map:
         new_feature = oms.Feature(feature)
@@ -412,18 +408,23 @@ def _configured_metabolite_deconvolver(
     ppm_tolerance: float,
     reference_mz: float,
 ):
+    import pyopenms as oms
+
     deconvolver = oms.MetaboliteFeatureDeconvolution()
     params = deconvolver.getParameters()
     if params.exists(b"unit"):
         params.setValue(b"unit", b"Da")
     if params.exists(b"negative_mode"):
         params.setValue(b"negative_mode", b"true" if negative_mode else b"false")
+    max_charge = int(max_charge)
     if negative_mode:
-        params.setValue(b"charge_min", -int(max_charge))
+        params.setValue(b"charge_min", -max_charge)
         params.setValue(b"charge_max", -1)
     else:
         params.setValue(b"charge_min", 1)
-        params.setValue(b"charge_max", int(max_charge))
+        params.setValue(b"charge_max", max_charge)
+    charge_span = min(params.getValue(b"charge_span_max"), max_charge)
+    params.setValue(b"charge_span_max", charge_span)
     params.setValue(b"mass_max_diff", float(max(ppm_tolerance * reference_mz / 1e6, 0.002)))
     if adducts:
         params.setValue(b"potential_adducts", _to_openms_potential_adducts(adducts))
@@ -441,7 +442,7 @@ def _parse_openms_adduct(value: str) -> tuple[str, str, float]:
     value = value.strip()
     if value.startswith("["):
         if value.startswith("[M+") and value.endswith("]+"):
-            name = value[len("[M+") : -len("]+")]
+            name = value.removeprefix("[M+").removesuffix("]+")
             return name, "+", 1.0
         if value == "[M-H]-":
             return "H-1", "-", 1.0
@@ -474,6 +475,8 @@ def _normalise_adduct_probabilities(parsed: List[tuple[str, str, float]]):
 
 
 def _neutral_feature_map(annotated, keep_only_backbone: bool):
+    import pyopenms as oms
+
     neutral = oms.FeatureMap()
     for feature in annotated:
         if keep_only_backbone and not _is_backbone_feature(feature):

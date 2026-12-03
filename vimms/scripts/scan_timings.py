@@ -176,12 +176,6 @@ def plot_deltas(file_timings, files, labels, plot_type="box", remove_outliers=Fa
 
 
 def count_stuff(input_file, min_rt, max_rt):
-    run = pymzml.run.Reader(
-        input_file,
-        MS1_Precision=5e-6,
-        extraAccessions=[("MS:1000016", ["value", "unitName"])],
-        obo_version="4.0.1",
-    )
     mzs = []
     rts = []
     intensities = []
@@ -190,40 +184,46 @@ def count_stuff(input_file, min_rt, max_rt):
     cumsum_ms1_scans = []
     cumsum_ms2_scans = []
     count_selected_precursors = 0
-    for spectrum in run:
-        ms_level = spectrum["ms level"]
-        current_scan_rt, units = spectrum.scan_time
-        if units == "minute":
-            current_scan_rt *= 60.0
-        if min_rt < current_scan_rt < max_rt:
-            if ms_level == 1:
-                count_ms1_scans += 1
-                cumsum_ms1_scans.append(
-                    (
-                        current_scan_rt,
-                        count_ms1_scans,
-                    )
-                )
-            elif ms_level == 2:
-                try:
-                    selected_precursors = spectrum.selected_precursors
-                    count_selected_precursors += len(selected_precursors)
-                    mz = selected_precursors[0]["mz"]
-                    intensity = selected_precursors[0]["i"]
-
-                    count_ms2_scans += 1
-                    mzs.append(mz)
-                    rts.append(current_scan_rt)
-                    intensities.append(intensity)
-                    cumsum_ms2_scans.append(
+    with pymzml.run.Reader(
+        input_file,
+        MS1_Precision=5e-6,
+        extraAccessions=[("MS:1000016", ["value", "unitName"])],
+        obo_version="4.0.1",
+    ) as run:
+        for spectrum in run:
+            ms_level = spectrum["ms level"]
+            current_scan_rt, units = spectrum.scan_time
+            if units == "minute":
+                current_scan_rt *= 60.0
+            if min_rt < current_scan_rt < max_rt:
+                if ms_level == 1:
+                    count_ms1_scans += 1
+                    cumsum_ms1_scans.append(
                         (
                             current_scan_rt,
-                            count_ms2_scans,
+                            count_ms1_scans,
                         )
                     )
-                except KeyError:
-                    # logger.debug(selected_precursors)
-                    pass
+                elif ms_level == 2:
+                    try:
+                        selected_precursors = spectrum.selected_precursors
+                        count_selected_precursors += len(selected_precursors)
+                        mz = selected_precursors[0]["mz"]
+                        intensity = selected_precursors[0]["i"]
+
+                        count_ms2_scans += 1
+                        mzs.append(mz)
+                        rts.append(current_scan_rt)
+                        intensities.append(intensity)
+                        cumsum_ms2_scans.append(
+                            (
+                                current_scan_rt,
+                                count_ms2_scans,
+                            )
+                        )
+                    except KeyError:
+                        # logger.debug(selected_precursors)
+                        pass
 
     logger.debug("Number of ms1 scans = %d" % count_ms1_scans)
     logger.debug("Number of ms2 scans = %d" % count_ms2_scans)

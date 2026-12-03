@@ -10,6 +10,7 @@ To solve this, we introduce the **V**irtual **M**etabolomics **M**ass **S**pectr
 
 Eager to start using ViMMS? Take advantage of these resources:
 - [Installation guide](pages/installation.md).
+- [Test an untargeted pipeline](docs/untargeted_benchmark.md) with a six-injection fixture and a worked XCMS/CAMERA notebook.
 - Visit our project documentation page: [![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://glasgowcompbio.github.io/vimms/)
 - Our [Demo folder](https://github.com/glasgowcompbio/vimms/tree/main/demo) contains notebooks that demonstrate how to use the framework in a simulated environment.
 - For specific examples that accompany our publications, see the [Example folder](https://github.com/glasgowcompbio/vimms/tree/main/examples).

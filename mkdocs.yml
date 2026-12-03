@@ -69,6 +69,7 @@ nav:
   - Home: README.md
   - User Guide:
       - Simulation Overview: simulation_overview.md
+      - Untargeted Pipeline Benchmark: untargeted_benchmark.md
       - Creating Chemicals: chemicals.md
       - Running Controllers: controllers.md
       - Evaluating Simulations: evaluation.md

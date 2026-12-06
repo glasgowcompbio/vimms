@@ -26,10 +26,14 @@ def collect(output, designs):
     }
     (result / "processing.json").write_text(json.dumps(settings, indent=2) + "\n")
     scores, slots, manifests = [], [], {}
+    samples, truth = [], []
     for design in designs:
         root = output / design.name
         manifests[design.name] = json.loads((root / "design.json").read_text())
+        manifests[design.name]["ppm"] = design.ppm
         manifests[design.name]["panel"] = pd.read_csv(root / "panel.csv").to_dict("records")
+        samples.append(pd.read_csv(root / "design_samples.csv").assign(cohort=design.name))
+        truth.append(pd.read_csv(root / "truth.csv.gz").assign(cohort=design.name))
         scores.append(
             pd.read_csv(root / "scores.csv").assign(cohort=design.name, evidence="simulation")
         )
@@ -79,6 +83,8 @@ def collect(output, designs):
         )
     pd.DataFrame(alignment).to_csv(result / "alignment.csv", index=False)
     slots.to_csv(result / "slots.csv.gz", index=False)
+    pd.concat(samples, ignore_index=True).to_csv(result / "design_samples.csv", index=False)
+    pd.concat(truth, ignore_index=True).to_csv(result / "spike_truth.csv.gz", index=False)
     (result / "designs.json").write_text(json.dumps(manifests, indent=2) + "\n")
     for name in ["chromatogram.csv.gz", "scan_checks.json"]:
         shutil.copyfile(output / "fidelity" / name, result / name)

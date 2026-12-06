@@ -1,0 +1,3 @@
+model,n,area_ratio,height_ratio,width_ratio,apex_shift_seconds,normalized_rmse
+local,12179,1.0,1.0,1.0,0.0,0.0
+split_gaussian,12179,0.9932434844244884,1.0433034,0.9822051972489816,0.0,0.14142497

@@ -102,7 +102,7 @@ class Scan:
         self.scan_id = scan_id
 
         # ensure that mzs and intensites are sorted by their mz values
-        p = mzs.argsort()
+        p = mzs.argsort(kind="stable")
         self.mzs = mzs[p]
         self.intensities = intensities[p]
 
@@ -337,6 +337,8 @@ class IndependentMassSpectrometer:
         scan_duration=DEFAULT_SCAN_TIME_DICT,
         task_manager=None,
         skip_ms2_spectra_generation=False,
+        measured_matrix=None,
+        resolution_ppm=5,
     ):
         """
         Creates a mass spec object.
@@ -356,6 +358,8 @@ class IndependentMassSpectrometer:
             isolation_transition_window_params: parameters for isolation
             scan_duration: a dictionary of scan time for each MS level, or
                            an instance of [vimms.ChemicalSamplers.ScanTimeSampler][].
+            measured_matrix: optional centroid MS1 acquisition supplying the scan schedule.
+            resolution_ppm: mass tolerance for mixing simulated and measured ions.
             task_manager: an instance of [vimms.MassSpec.TaskManager] to manage tasks, or None.
         """
 
@@ -403,6 +407,10 @@ class IndependentMassSpectrometer:
 
         self.scan_duration_dict = scan_duration
         self.skip_ms2_spectra_generation = skip_ms2_spectra_generation
+        self.measured_matrix = measured_matrix
+        if not np.isfinite(resolution_ppm) or resolution_ppm < 0:
+            raise ValueError("resolution_ppm must be finite and nonnegative")
+        self.resolution_ppm = resolution_ppm
 
     ###########################################################################
     # Public methods
@@ -601,6 +609,12 @@ class IndependentMassSpectrometer:
         """
         self.idx += 1
 
+        if self.measured_matrix is not None:
+            index = self.idx - INITIAL_SCAN_ID
+            times = self.measured_matrix.times
+            self.time = times[index] if index < len(times) else np.nextafter(times[-1], np.inf)
+            return self.time - current_rt
+
         # sample scan duration from dictionary
         if isinstance(self.scan_duration_dict, dict):
             val = self.scan_duration_dict[current_level]
@@ -691,6 +705,14 @@ class IndependentMassSpectrometer:
             )
             scan_mzs = np.concatenate([scan_mzs, spike_mzs])
             scan_intensities = np.concatenate([scan_intensities, spike_intensities])
+
+        if self.measured_matrix is not None:
+            index = self.idx - INITIAL_SCAN_ID
+            if ms_level != 1 or scan_time != self.measured_matrix.times[index]:
+                raise ValueError("Recorded acquisition requires its original MS1 schedule")
+            scan_mzs, scan_intensities = self.measured_matrix.mix(
+                index, scan_mzs, scan_intensities, self.resolution_ppm
+            )
 
         # for compatibility with old codes
         frag_events = None if len(frag_events) == 0 else frag_events

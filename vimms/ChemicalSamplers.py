@@ -9,7 +9,12 @@ from loguru import logger
 from vimms.mass_spec_utils.data_import.mzml import MZMLFile
 from vimms.mass_spec_utils.library_matching.gnps import load_mgf
 
-from vimms.Chromatograms import FunctionalChromatogram, ConstantChromatogram, EmpiricalChromatogram
+from vimms.Chromatograms import (
+    FunctionalChromatogram,
+    ConstantChromatogram,
+    EmpiricalChromatogram,
+    SplitGaussianChromatogram,
+)
 from vimms.Common import (
     Formula,
     DummyFormula,
@@ -449,6 +454,17 @@ class GaussianChromatogramSampler(ChromatogramSampler):
 
         """
         return FunctionalChromatogram("normal", [0, self.sigma])
+
+
+class SplitGaussianChromatogramSampler(ChromatogramSampler):
+    """Sample a chromatogram with fixed leading and trailing half-widths in seconds."""
+
+    def __init__(self, left_hwhm, right_hwhm):
+        self.left_hwhm = left_hwhm
+        self.right_hwhm = right_hwhm
+
+    def sample(self, formula, rt, intensity):
+        return SplitGaussianChromatogram(self.left_hwhm, self.right_hwhm)
 
 
 class ConstantChromatogramSampler(ChromatogramSampler):

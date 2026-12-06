@@ -1,0 +1,40 @@
+# XCMS and CAMERA receive acquisition files and condition labels only.
+args <- commandArgs(TRUE)
+suppressPackageStartupMessages({library(xcms); library(CAMERA)})
+set.seed(42)
+action <- args[1]; input <- args[2]; out <- args[3]; profile <- args[4]
+apple <- profile == "apple"
+pick <- function(files) {
+    xcmsSet(files, method="centWave", ppm=if (apple) 20 else 5,
+            peakwidth=if (apple) c(3,25) else c(3,30),
+            prefilter=if (apple) c(3,10) else c(3,1000),
+            noise=if (apple) 1 else 100, snthresh=5, mzdiff=-0.001)
+}
+if (action == "bounds") {
+    p <- as.data.frame(peaks(pick(input)))
+    p$feature_id <- sprintf("peak-%d", seq_len(nrow(p)))
+    write.csv(p, out, row.names=FALSE)
+} else {
+    samples <- read.csv(input, stringsAsFactors=FALSE)
+    files <- ifelse(startsWith(samples$file, "/"), samples$file, file.path(dirname(input), samples$file))
+    x <- pick(files)
+    sampclass(x) <- factor(samples$condition)
+    if (args[5] == "obiwarp") {
+        x <- retcor(x, method="obiwarp", profStep=as.numeric(args[6]))
+    }
+    x <- group(x, method="density", bw=3, mzwid=if (apple) .015 else .008,
+               minfrac=.4, minsamp=2)
+    g <- groups(x)
+    areas <- groupval(x, value="into", method="medret")
+    colnames(areas) <- samples$sample_id
+    a <- groupFWHM(xsAnnotate(x, polarity="positive", sample=NA), perfwhm=.6)
+    shape <- getPeaklist(groupCorr(a, calcCiS=TRUE, calcCaS=FALSE, cor_eic_th=.75))
+    abundance <- getPeaklist(groupCorr(a, calcCiS=FALSE, calcCaS=TRUE, cor_exp_th=.75))
+    stopifnot(nrow(shape)==nrow(g), nrow(abundance)==nrow(g),
+              max(abs(shape$mz-g[,"mzmed"])) < 1e-6,
+              max(abs(abundance$mz-g[,"mzmed"])) < 1e-6)
+    write.csv(data.frame(feature_id=sprintf("F%05d",seq_len(nrow(g))),
+        mz=g[,"mzmed"], rt=g[,"rtmed"], shape=shape$pcgroup, abundance=abundance$pcgroup,
+        areas, check.names=FALSE), out, row.names=FALSE)
+}
+print(sessionInfo())

@@ -31,7 +31,7 @@ PANEL = [
 ]
 
 
-def _chemical(formula, apex, height):
+def benchmark_chemical(formula, apex, height):
     formula = Formula(formula)
     isotopes = Isotopes(formula)
     chrom = FunctionalChromatogram("normal", [0, 2.4])
@@ -111,7 +111,7 @@ def _write(root, seed):
         chemicals, present = [], []
         for _, formula, rt, ratio in PANEL:
             factor = ratio if group == "case" else 1
-            chem = _chemical(
+            chem = benchmark_chemical(
                 formula, rt + drift + rng.normal(0, 0.08), 1e6 * factor * rng.lognormal(0, 0.035)
             )
             chemicals.append(chem)

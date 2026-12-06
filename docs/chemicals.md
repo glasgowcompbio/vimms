@@ -61,3 +61,27 @@ from vimms.Chemicals import ChemicalMixtureFromMZML
 cm = ChemicalMixtureFromMZML("example.mzML")
 chemicals = cm.sample(n_chemicals=None, ms_levels=2)
 ```
+
+### Generating chemicals from picked LC–MS peaks
+
+Use `ChemicalMixtureFromMZML` to discover regions of interest in a raw injection. When XCMS has already picked peaks in an individual injection, its sibling `ChemicalMixtureFromPeakTable` accepts the raw-time peak table. Both return standard `UnknownChemical` objects through `sample(n_chemicals, ms_levels)`. Each observation represents one ion. A shared molecular identity for two observations requires independent evidence.
+
+```python
+from vimms.Chemicals import ChemicalMixtureFromPeakTable
+from vimms.Environment import Environment
+from vimms.MeasuredMatrix import MeasuredMatrix
+
+recording = MeasuredMatrix.read("control.mzML")
+fit = ChemicalMixtureFromPeakTable.from_xcms(
+    "control_peaks.csv", matrix=recording, shape="split_gaussian", ppm=5
+)
+chemicals = fit.sample()  # Use with the usual mass spectrometer and controller
+injection = fit.reconstructed_injection()
+Environment.from_measured_matrix(injection, output="replay.mzML").run()
+```
+
+The table supplies the observed `mz`, apex `rt` and integration bounds `rtmin` and `rtmax` in seconds. ViMMS estimates the background from the three flanking scans on either side, assigns positive excess to the fitted ion and retains the remaining counts in a residual spectrum. Features with overlapping mass and time windows, fewer than six supported scans, or insufficient evidence for an apex and two half-height crossings stay in the residual. Inspect `fit.provenance` for the outcome of each row. With `shape="local"`, the imported chromatogram follows the assigned scan intensities. A split Gaussian smooths the peak using separate rising and falling half-widths and preserves the assigned integrated area over the model's support.
+
+For table-only simulation, supply `left_hwhm` and `right_hwhm` in seconds, or pass measured defaults using `default_widths=(left, right)`. Select `abundance="raw_area"` for XCMS `into`, `"corrected_area"` for `intb`, or `"height"` for `maxo`. Pass `polarity=NEGATIVE` for negative ions. Table-only fits support chemical sampling. Reconstructing an injection requires the original centroid scans.
+
+Sampling a subset changes the mixture you retrieve. Calling `fit.reconstructed_injection()` always pairs the complete set of fitted ions with the residual from the same fit. Additional chemicals can be passed as the second argument of `Environment.from_measured_matrix`. [Recorded injection experiment](hybrid_shortlist.md)

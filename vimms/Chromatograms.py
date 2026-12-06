@@ -121,6 +121,17 @@ class EmpiricalChromatogram(Chromatogram):
         return CHROM_TYPE_EMPIRICAL
 
 
+class SplitGaussianChromatogram(EmpiricalChromatogram):
+    """Area-integrable peak with separate leading and trailing half-widths in seconds."""
+
+    def __init__(self, left_hwhm, right_hwhm):
+        if not np.isfinite([left_hwhm, right_hwhm]).all() or min(left_hwhm, right_hwhm) <= 0:
+            raise ValueError("Half-widths must be finite and positive")
+        units = np.linspace(-4, 4, 81)
+        rts = units * np.where(units < 0, left_hwhm, right_hwhm)
+        super().__init__(rts, np.zeros_like(rts), np.exp2(-(units**2)))
+
+
 class ConstantChromatogram(Chromatogram):
     def __init__(self):
         self.mz = 0.0

@@ -46,6 +46,14 @@ class MeasuredMatrix:
         path = Path(path)
         if path.suffix.lower() == ".cdf":
             with netcdf_file(path, mmap=False) as f:
+                if b"profile" in getattr(f, "experiment_type", b"").lower():
+                    raise ValueError("Expected centroid MS1 spectra")
+                recorded = getattr(f, "test_ionization_polarity", b"").lower()
+                if b"negative" in recorded or b"positive" in recorded:
+                    actual = NEGATIVE if b"negative" in recorded else POSITIVE
+                    if polarity not in (None, actual):
+                        raise ValueError("Polarity differs from the source acquisition")
+                    polarity = actual
 
                 def values(name):
                     var = f.variables[name]
@@ -66,17 +74,21 @@ class MeasuredMatrix:
             from pyteomics import mzxml
 
             with mzxml.MzXML(str(path)) as reader:
-                rows = [
-                    (
-                        float(s["retentionTime"]) * 60,
-                        (s["m/z array"], s["intensity array"]),
-                        (s.get("startMz", s.get("lowMz")), s.get("endMz", s.get("highMz"))),
-                        NEGATIVE if s["polarity"] == "-" else POSITIVE,
+                rows = []
+                for s in reader:
+                    if s["msLevel"] != 1:
+                        continue
+                    if "centroided" in s and not s["centroided"]:
+                        raise ValueError("Expected centroid MS1 spectra")
+                    rows.append(
+                        (
+                            float(s["retentionTime"]) * 60,
+                            (s["m/z array"], s["intensity array"]),
+                            (s.get("startMz", s.get("lowMz")), s.get("endMz", s.get("highMz"))),
+                            NEGATIVE if s["polarity"] == "-" else POSITIVE,
+                        )
                     )
-                    for s in reader
-                    if s["msLevel"] == 1
-                ]
-        else:
+        elif path.suffix.lower() == ".mzml":
             rows = []
             with pymzml.run.Reader(str(path)) as reader:
                 for s in reader:
@@ -93,6 +105,8 @@ class MeasuredMatrix:
                             NEGATIVE if s.get("negative scan") is not None else POSITIVE,
                         )
                     )
+        else:
+            raise ValueError(f"Unsupported acquisition format: {path.suffix}")
         if not rows:
             raise ValueError("No MS1 scans")
         times, spectra, windows, polarities = zip(*rows)

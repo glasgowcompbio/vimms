@@ -58,3 +58,55 @@ def test_unresolved_observations_stay_in_residual():
     assert fit.provenance.status.tolist() == ["overlap", "overlap"]
     assert fit.sample() == []
     assert fit.residual.spectra[0][1][0] == 10
+
+
+@pytest.mark.parametrize("polarity", [POSITIVE, NEGATIVE])
+def test_table_ion_mass_and_split_peak_area(polarity):
+    from vimms.Chromatograms import ConstantChromatogram
+    from vimms.Chemicals import UnknownChemical
+
+    table = pd.DataFrame([dict(mz=250.0, rt=15.0, into=800.0, left_hwhm=0.5, right_hwhm=2.0)])
+    fit = ChemicalMixtureFromPeakTable.from_xcms(table, polarity=polarity)
+    (ion,) = fit.sample()
+    assert ion.get_apex_rt() == pytest.approx(15.0)
+    assert ion.max_intensity * np.trapezoid(
+        ion.chromatogram.intensities, ion.chromatogram.rts
+    ) == pytest.approx(800.0)
+    constant = UnknownChemical.from_observed_ion(
+        320.0, 0.0, 200.0, ConstantChromatogram(), polarity
+    )
+    matrix = MeasuredMatrix([14.5, 15.0, 17.0], [([], [])] * 3, (100.0, 500.0), polarity)
+    env = Environment.from_measured_matrix(matrix, [constant, ion])
+    env.run()
+    for scan, fraction in zip(env.controller.scans[1], [0.5, 1.0, 0.5], strict=True):
+        np.testing.assert_allclose(scan.mzs, [250.0, 320.0], atol=1e-6)
+        assert scan.intensities[0] == pytest.approx(fraction * ion.max_intensity)
+
+
+def test_cdf_time_units_and_polarity(tmp_path):
+    from scipy.io import netcdf_file
+
+    path = tmp_path / "recording.cdf"
+    with netcdf_file(path, "w") as file:
+        file.test_ionization_polarity = "Negative Polarity"
+        file.createDimension("scan", 2)
+        file.createDimension("point", 2)
+        for name, vals in [
+            ("scan_acquisition_time", [1.0, 1.5]),
+            ("mass_range_min", [50.0, 60.0]),
+            ("mass_range_max", [500.0, 600.0]),
+            ("scan_index", [0, 1]),
+            ("point_count", [1, 1]),
+        ]:
+            kind = "i" if name in ("scan_index", "point_count") else "f"
+            file.createVariable(name, kind, ("scan",))[:] = vals
+        file.variables["scan_acquisition_time"].units = "minutes"
+        file.createVariable("mass_values", "f", ("point",))[:] = [100.0, 120.0]
+        file.createVariable("intensity_values", "i", ("point",))[:] = [40, 20]
+        file.variables["intensity_values"].scale_factor = 2.0
+    matrix = MeasuredMatrix.read(path)
+    assert matrix.polarity == NEGATIVE
+    np.testing.assert_array_equal(matrix.times, [60.0, 90.0])
+    assert matrix.spectra[0][1][0] == 80
+    with pytest.raises(ValueError, match="Polarity"):
+        MeasuredMatrix.read(path, polarity=POSITIVE)

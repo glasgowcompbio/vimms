@@ -30,6 +30,11 @@ def collect(output, designs):
             meta = dict(cohort=name, matrix="instrument", evidence=evidence)
             scores.append(pd.read_csv(output / name / f"{evidence}_scores.csv").assign(**meta))
             slots.append(pd.read_csv(output / name / f"{evidence}_slots.csv").assign(**meta))
+    ranks = [
+        pd.read_csv(output / f"apple_real_{g}" / "standard_ranks.csv").assign(contrast=g)
+        for g in (1, 2, 3)
+    ]
+    pd.concat(ranks).to_csv(result / "apple_marker_ranks.csv", index=False)
     scores = pd.concat(scores, ignore_index=True)
     slots = pd.concat(slots, ignore_index=True)
     keys = ["cohort", "matrix", "evidence", "method"]
@@ -41,6 +46,23 @@ def collect(output, designs):
     counts = scores.merge(previous, on=keys, how="left", validate="one_to_one")
     counts["difference"] = counts.distinct_changes - counts.earlier_count
     counts.to_csv(result / "comparison.csv", index=False)
+    window = output / "dialysate_window" / "measured"
+    pd.read_csv(window / "features.csv").to_csv(result / "example_features.csv.gz", index=False)
+    shutil.copyfile(window / "samples.csv", result / "example_samples.csv")
+    alignment = []
+    for mode in ("measured", "reconstructed", "peaks_only"):
+        directory = output / "apple_window" / mode
+        failed = (directory / "alignment_failure.txt").exists()
+        if not failed and not (directory / "obiwarp.csv").exists():
+            raise ValueError(f"Missing apple-window alignment outcome for {mode}")
+        alignment.append(
+            {
+                "matrix": mode,
+                "obiwarp": "failed" if failed else "completed",
+                "scored_alignment": "recorded",
+            }
+        )
+    pd.DataFrame(alignment).to_csv(result / "alignment.csv", index=False)
     slots.to_csv(result / "slots.csv.gz", index=False)
     (result / "designs.json").write_text(json.dumps(manifests, indent=2) + "\n")
     for name in ["chromatogram.csv.gz", "scan_checks.json"]:

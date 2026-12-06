@@ -9,13 +9,13 @@ from tempfile import TemporaryDirectory
 from loguru import logger
 import pandas as pd
 
-from .hybrid_inputs import inputs
+from .hybrid_inputs import inputs, study_files
 from .hybrid_study import DESIGNS, analyse_cohort, cohort
 
 
 def run_grid(data, reference, out):
     inputs(data)
-    sources = sorted(data.glob("*nospike*.mzXML"))
+    sources = study_files(data, "*nospike*.mzXML")
     out.mkdir(parents=True, exist_ok=True)
     results = []
     for seed, response, spacing, variable in product(

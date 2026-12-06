@@ -20,7 +20,9 @@ def rank_features(features, samples, budget=10):
     ranked = ranked.sort_values(["score", "area", "feature_id"], ascending=[False, False, True])
     slots = []
     for method in ("individual", "shape", "abundance"):
-        reps = ranked if method == "individual" else ranked.drop_duplicates(method)
+        reps = ranked
+        if method != "individual":
+            reps = ranked[ranked[method].isna() | ~ranked[method].duplicated()]
         slots.append(
             reps.head(budget).assign(method=method, slot=np.arange(min(len(reps), budget)) + 1)
         )

@@ -39,3 +39,20 @@ def test_truth_is_joined_after_selecting_a_group_representative():
     shape = slots.loc[slots.method == "shape"]
     assert shape.feature_id.tolist() == ["F1", "F3"]
     assert pd.isna(shape.iloc[1].parent)
+
+
+def test_unassigned_camera_features_each_get_a_slot():
+    samples = pd.DataFrame({"sample_id": ["c", "t"], "condition": ["control", "case"]})
+    features = pd.DataFrame(
+        {
+            "feature_id": ["A", "B"],
+            "mz": [100, 200],
+            "rt": [5, 6],
+            "shape": [None, None],
+            "abundance": [1, 1],
+            "c": [10, 10],
+            "t": [20, 40],
+        }
+    )
+    ranked = rank_features(features, samples)
+    assert ranked.loc[ranked.method == "shape", "feature_id"].tolist() == ["B", "A"]

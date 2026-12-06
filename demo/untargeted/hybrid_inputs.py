@@ -4,7 +4,7 @@ import csv
 import hashlib
 from pathlib import Path
 import subprocess
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.request import Request, urlopen
 import zlib
 
@@ -13,6 +13,13 @@ IMAGE = (
     "quay.io/biocontainers/bioconductor-camera@sha256:"
     "5c7178776233646d8f45895f0c31f13d3046deaa7c7bdc61fd5aa71e0ed968e2"
 )
+
+
+def study_files(directory, pattern):
+    """Select only acquisitions named in the checked reference manifest."""
+    with (REFERENCE / "hybrid_inputs.csv").open() as stream:
+        paths = [directory / row["file"] for row in csv.DictReader(stream)]
+    return sorted(p for p in paths if p.match(pattern))
 
 
 def inputs(directory, fetch=False):
@@ -24,7 +31,8 @@ def inputs(directory, fetch=False):
                 with path.open("rb") as f:
                     if hashlib.file_digest(f, "sha256").hexdigest() == row["sha256"]:
                         continue
-                raise ValueError(f"Input checksum differs for {path}")
+                if not fetch:
+                    raise ValueError(f"Input checksum differs for {path}")
             if not fetch:
                 raise FileNotFoundError(
                     f"Missing {path}. Use --fetch to retrieve the reference inputs."
@@ -53,29 +61,31 @@ def run_r(action, source, output, profile, data_dir, *settings):
     """Mount inputs read-only; expose only the study output directory for writes."""
     source, output, data_dir = (p.resolve() for p in (source, output, data_dir))
     output.parent.mkdir(parents=True, exist_ok=True)
-    script = REFERENCE / "hybrid_xcms.R"
-    cmd = [
-        "docker",
-        "run",
-        "--rm",
-        "--network",
-        "none",
-        "-e",
-        "OPENBLAS_NUM_THREADS=1",
-        "-v",
-        f"{script}:/study.R:ro",
-        "-v",
-        f"{data_dir}:{data_dir}:ro",
-        "-v",
-        f"{output.parent}:{output.parent}",
-        IMAGE,
-        "Rscript",
-        "/study.R",
-        action,
-        str(source),
-        str(output),
-        profile,
-        *settings,
-    ]
-    with output.with_suffix(".log").open("w") as log:
-        subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        script = Path(tmp) / "hybrid_xcms.R"
+        script.write_bytes((REFERENCE / script.name).read_bytes())
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "-e",
+            "OPENBLAS_NUM_THREADS=1",
+            "-v",
+            f"{script}:/study.R:ro",
+            "-v",
+            f"{data_dir}:{data_dir}:ro",
+            "-v",
+            f"{output.parent}:{output.parent}",
+            IMAGE,
+            "Rscript",
+            "/study.R",
+            action,
+            str(source),
+            str(output),
+            profile,
+            *settings,
+        ]
+        with output.with_suffix(".log").open("w") as log:
+            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)

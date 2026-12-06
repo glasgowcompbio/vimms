@@ -1,5 +1,10 @@
 # XCMS and CAMERA receive acquisition files and condition labels only.
 args <- commandArgs(TRUE)
+if (args[1] == "markers") {
+    load(args[2])
+    write.csv(pos.markers, args[3], row.names=FALSE)
+    quit(status=0L)
+}
 suppressPackageStartupMessages({library(xcms); library(CAMERA)})
 set.seed(42)
 action <- args[1]; input <- args[2]; out <- args[3]; profile <- args[4]
@@ -20,7 +25,11 @@ if (action == "bounds") {
     x <- pick(files)
     sampclass(x) <- factor(samples$condition)
     if (args[5] == "obiwarp") {
-        x <- retcor(x, method="obiwarp", profStep=as.numeric(args[6]))
+        x <- tryCatch(retcor(x, method="obiwarp", profStep=as.numeric(args[6])),
+            error=function(e) {
+                message("Error in obiwarp alignment: ", conditionMessage(e))
+                quit(status=42L)
+            })
     }
     x <- group(x, method="density", bw=3, mzwid=if (apple) .015 else .008,
                minfrac=.4, minsamp=2)

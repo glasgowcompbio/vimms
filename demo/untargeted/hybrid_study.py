@@ -16,7 +16,9 @@ from vimms.Environment import Environment
 from vimms.MeasuredMatrix import MeasuredMatrix
 from .generate import PANEL
 from .hybrid_design import DESIGNS, fit_donor, panel, draw_spikes, private_truth
-from .hybrid_inputs import IMAGE, REFERENCE, inputs, run_r
+from .hybrid_inputs import IMAGE, REFERENCE, inputs, run_r, study_files
+from .hybrid_fidelity import fidelity
+from .hybrid_report import collect
 from .shortlist import apple_evidence, rank_features, score_slots
 
 
@@ -123,10 +125,8 @@ def analyse_cohort(out, design, data):
                     "obiwarp",
                     design.step,
                 )
-            except subprocess.CalledProcessError:
-                log = (directory / "obiwarp.log").read_text()
-                error = log.rsplit("Error", 1)[-1].lower()
-                if "obiwarp" not in error and "retcor" not in error:
+            except subprocess.CalledProcessError as exc:
+                if exc.returncode != 42:
                     raise
                 (directory / "alignment_failure.txt").write_text(
                     (directory / "obiwarp.log").read_text()
@@ -140,14 +140,37 @@ def analyse_cohort(out, design, data):
 
 
 def apple(data, out):
-    markers = pd.read_csv(REFERENCE / "apple_markers.csv").rename(columns={"comp": "parent"})
-    standards = [MeasuredMatrix.read(p) for p in sorted(data.glob("mix_std*_pos.CDF"))]
+    raw_markers = out / "apple_markers.csv"
+    run_r("markers", data / "SpikePos.RData", raw_markers, "apple", data)
+    markers = pd.read_csv(raw_markers)
+    pd.testing.assert_frame_equal(markers, pd.read_csv(REFERENCE / "apple_markers.csv"))
+    markers = markers.rename(columns={"comp": "parent"})
+    standards = [MeasuredMatrix.read(p) for p in study_files(data, "mix_std*_pos.CDF")]
     markers = apple_evidence(markers, standards)
     markers.to_csv(out / "apple_standard_evidence.csv", index=False)
-    score_apple(data, out, markers, process=True)
+    for group in (1, 2, 3):
+        directory = out / f"apple_real_{group}"
+        directory.mkdir(exist_ok=True)
+        rows = []
+        for kind, cond in [("control", "control"), (f"group{group}", "case")]:
+            for path in study_files(data, f"apple_{kind}_pos_*.CDF"):
+                rows.append(dict(sample_id=path.stem, file=str(path), condition=cond))
+        samples = pd.DataFrame(rows)
+        samples.to_csv(directory / "samples.csv", index=False)
+        run_r(
+            "analyse",
+            directory / "samples.csv",
+            directory / "features.csv",
+            "apple",
+            data,
+            "obiwarp",
+            ".6",
+        )
+        score_apple_contrast(directory, markers)
 
 
-def score_apple(data, out, markers, process):
+def score_apple_contrast(directory, markers):
+    """Score each real contrast once with strict and expanded standard-ion evidence."""
     # Monoisotopic protonated masses; cyanidin galactoside is intrinsically charged.
     intact = {
         "res": 229.0859,
@@ -160,51 +183,37 @@ def score_apple(data, out, markers, process):
         "querc3gal": 465.1028,
         "querc3glc": 465.1028,
     }
-    for group in (1, 2, 3):
-        directory = out / f"apple_real_{group}"
-        directory.mkdir(exist_ok=True)
-        rows = []
-        for kind, cond in [("control", "control"), (f"group{group}", "case")]:
-            for path in sorted(data.glob(f"apple_{kind}_pos_*.CDF")):
-                rows.append(dict(sample_id=path.stem, file=str(path), condition=cond))
-        samples = pd.DataFrame(rows)
-        samples.to_csv(directory / "samples.csv", index=False)
-        if process:
-            run_r(
-                "analyse",
-                directory / "samples.csv",
-                directory / "features.csv",
-                "apple",
-                data,
-                "obiwarp",
-                ".6",
-            )
-        ranking = rank_features(pd.read_csv(directory / "features.csv"), samples)
-        for evidence in ["expanded", "intact"]:
-            truth = markers.loc[markers.supported].assign(changing=True, ambiguous=False)
-            if evidence == "intact":
-                mass = truth.parent.map(intact)
-                gates = [
-                    abs(truth.mz - (mass + adduct + isotope)) <= truth.mz * 20e-6
-                    for adduct in (0, 21.98194, 37.95588)
-                    for isotope in (0, 1.003355, 2.00671)
-                ]
-                truth = truth[np.logical_or.reduce(gates)]
-            slots, scores = score_slots(ranking, truth, 20)
-            slots.to_csv(directory / f"{evidence}_slots.csv", index=False)
-            scores.to_csv(directory / f"{evidence}_scores.csv", index=False)
+    samples = pd.read_csv(directory / "samples.csv")
+    features = pd.read_csv(directory / "features.csv")
+    ranking = rank_features(features, samples, budget=len(features))
+    supported_ranks = []
+    for evidence in ["expanded", "intact"]:
+        truth = markers.loc[markers.supported].assign(changing=True, ambiguous=False)
+        if evidence == "intact":
+            mass = truth.parent.map(intact)
+            gates = [
+                abs(truth.mz - (mass + adduct + isotope)) <= truth.mz * 20e-6
+                for adduct in (0, 21.98194, 37.95588)
+                for isotope in (0, 1.003355, 2.00671)
+            ]
+            truth = truth[np.logical_or.reduce(gates)]
+        assigned, _ = score_slots(ranking, truth, 20)
+        hits = assigned[assigned.parent.notna()].groupby("method").slot.min().rename("first_rank")
+        supported_ranks.append(hits.reset_index().assign(evidence=evidence))
+        slots, scores = score_slots(ranking[ranking.slot <= 10], truth, 20)
+        slots.to_csv(directory / f"{evidence}_slots.csv", index=False)
+        scores.to_csv(directory / f"{evidence}_scores.csv", index=False)
+    pd.concat(supported_ranks).to_csv(directory / "standard_ranks.csv", index=False)
 
 
 def run(data, out, fetch=False):
-    from .hybrid_fidelity import fidelity
-
     data, out = data.resolve(), out.resolve()
     inputs(data, fetch)
     out.mkdir(parents=True, exist_ok=False)
     bounds = out / "bounds"
     sources = {
-        "dialysate": sorted(data.glob("*nospike*.mzXML")),
-        "apple": sorted(data.glob("apple_control_pos_*.CDF")),
+        "dialysate": study_files(data, "*nospike*.mzXML"),
+        "apple": study_files(data, "apple_control_pos_*.CDF"),
     }
     for profile, paths in sources.items():
         for path in paths:
@@ -215,8 +224,6 @@ def run(data, out, fetch=False):
         cohort(design, sources[design.matrix], bounds, directory)
         analyse_cohort(directory, design, data)
     apple(data, out)
-    from .hybrid_report import collect
-
     collect(out, DESIGNS)
 
 

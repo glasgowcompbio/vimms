@@ -2,6 +2,8 @@
 
 Multiple detected ions can come from one changing compound. With ten MS/MS follow-up slots, a lab can spend several slots on the same compound. The study asks how many distinct changing parents are represented among the ten selected ions, and whether a simulated matrix predicts the gain or loss from grouping.
 
+Grouping by chromatographic peak shape recovered fewer changing compounds in two of the four digitally spiked cohorts and the same number in the other two when using the recorded background. ViMMS reproduced all four changes in count when it retained the signal left after fitting peaks. In the physical apple experiment, grouping moved the first standard-supported ion up the ranking in all three comparisons, but it still fell outside the ten available slots. [Counts and ranks](#results-from-the-recreated-study)
+
 ## One physical injection, three digital acquisitions
 
 | Acquisition | What supplies the MS1 signal |
@@ -16,14 +18,17 @@ A control donor supplies two acquisitions, one for each condition. A cohort uses
 
 ## Run from raw data
 
-From the source checkout, install the `mzxml` extra with `poetry install -E mzxml` for the dialysate inputs and Docker for the pinned Bioconductor image. The reference command processes six unspiked dialysate injections, forty apple acquisitions and two authentic apple standard mixtures. The source manifest also identifies the published apple marker table. Allow several hours for peak detection and CAMERA grouping, and use a new output directory.
+Use Python 3.11 or 3.12 and Poetry. Start Docker, then run the commands below from the repository root. Allow several hours for the reference study and choose a new output directory for each run.
 
 ```bash
-python -m demo.untargeted.hybrid_study run --preset reference \
+poetry install -E mzxml
+poetry run python -m demo.untargeted.hybrid_study run --preset reference \
     --data-dir ./study/raw --output-dir ./study/results --fetch
 ```
 
-Omit `--fetch` when the raw inputs are already present. The runner checks SHA-256 hashes. The dialysate fetch reads only the six compressed members of the versioned archive. The runner prepares per-injection XCMS bounds, acquires the paired spectra, performs blind feature ranking, scores the selected slots, verifies held-out replay and collects the notebook tables in `report/`. Read `design.json`, `panel.csv`, `design_samples.csv` and `truth.csv.gz` inside each synthetic cohort to audit its inputs. Each arm has its own XCMS export, processing log and selected slots. [Dialysate data](https://doi.org/10.5281/zenodo.17228661) · [Apple data](https://www.ebi.ac.uk/metabolights/MTBLS59) · [Published apple markers](https://github.com/cran/BioMark/blob/master/data/SpikePos.RData)
+1. **Download.** The runner uses the input manifest to fetch six unspiked dialysate injections, 40 apple acquisitions, two authentic apple standard mixtures and the published apple marker table into `study/raw/`. For dialysate it retrieves just the six members needed from the Zenodo archive. A matching SHA-256 checksum lets the runner reuse a cached file. Omit `--fetch` to require a complete, verified local copy. [Input manifest](https://github.com/glasgowcompbio/vimms/blob/620e20b/demo/untargeted/reference/hybrid_inputs.csv) · [Dialysate data](https://doi.org/10.5281/zenodo.17228661) · [Apple data](https://www.ebi.ac.uk/metabolights/MTBLS59) · [Published apple markers](https://github.com/cran/BioMark/blob/master/data/SpikePos.RData)
+2. **Prepare the donor peaks.** The runner calls XCMS centWave in the pinned Docker image for each of the six dialysate and ten apple control injections. It writes one CSV of peak boundaries and a processing log per donor to `study/results/bounds/`. ViMMS uses the boundaries to fit signals from each donor's original scans. [XCMS preparation script](https://github.com/glasgowcompbio/vimms/blob/620e20b/demo/untargeted/reference/hybrid_xcms.R)
+3. **Run and score.** The runner creates the digital acquisitions, ranks features, scores the ten selected slots, checks replay on a held-out injection and processes the physical apple contrasts. Open `study/results/report/comparison.csv` for the counts or `study/results/report/slots.csv.gz` to inspect each selection. Each synthetic cohort also contains its design, sample sheet, panel and spike truth in `design.json`, `design_samples.csv`, `panel.csv` and `truth.csv.gz`. [Experiment runner](https://github.com/glasgowcompbio/vimms/blob/620e20b/demo/untargeted/hybrid_study.py)
 
 ## Detector settings
 
@@ -45,7 +50,7 @@ The four simulation designs are the full dialysate gradient, the 560–640 s dia
 The optional 120-setting dialysate sweep can reuse the reference run's per-donor bounds. It crosses five seeds, three C06 responses, four C03–C06 spacings and two adduct settings.
 
 ```bash
-python -m demo.untargeted.hybrid_grid --data-dir ./study/raw \
+poetry run python -m demo.untargeted.hybrid_grid --data-dir ./study/raw \
     --reference-dir ./study/results --output-dir ./study/grid
 ```
 
@@ -66,8 +71,20 @@ In the crowded dialysate window, the earlier report counted three changing paren
 
 In the apple coelution design, shape grouping reduced five parents to three on both measured and reconstructed backgrounds. In the measured arm, two C02 ions and a C03 ion shared groups with higher-ranked representatives that had no unique parent match. Once each group supplied only one representative, both parents fell out of the ten slots.
 
-In the physical apple series, six of the nine documented parents had supporting ions in the authentic standards. Across the three contrasts, all methods recovered zero of those parents in the first ten slots under both evidence rules. Shape grouping moved the first standard-supported ion from 45th to 41st, 52nd to 44th, and 98th to 84th. The earlier expanded-evidence counts were two, one and one for both individual-ion and shape ranking. The earlier primary evidence and design files would be needed to identify which changes caused these differences.
+### What happened in the physical apple experiment?
+
+Six of the nine documented apple compounds had supporting ions in the authentic standards. Across the three contrasts, all methods recovered zero of those six compounds in the first ten slots under both evidence rules. Looking further down the ranking shows how close each method came. Each cell below gives the rank of the first standard-supported ion, with 1 as the first available slot. The two evidence rules gave identical ranks. [Apple marker ranks](https://github.com/glasgowcompbio/vimms/blob/620e20b/demo/untargeted/reference/hybrid/apple_marker_ranks.csv)
+
+| Apple contrast | Individual ions | Shape grouping | Abundance grouping |
+| --- | ---: | ---: | ---: |
+| 1 | 45 | 41 | 39 |
+| 2 | 52 | 44 | 47 |
+| 3 | 98 | 84 | 90 |
+
+The digitally spiked apple cohorts recovered two to five designed compounds depending on the arm and ranking method. The physical series scored a different set of compounds against the standards. A zero there leaves open whether other selected ions came from changing compounds. The earlier expanded-evidence counts were two, one and one for both individual-ion and shape ranking. The earlier primary evidence and design files would be needed to identify which changes caused these differences.
+
+### How closely did ViMMS reproduce a recorded chromatogram?
 
 The held-out dialysate comparison checked all 2,939 scan times and 3,788,337 centroids from the source mzXML against the written mzML. XCMS picked 25,271 peaks with this protocol, compared with 17,544 previously reported for this injection. ViMMS fitted 12,179 and left ambiguous or unsupported signal in the residual. Across the accepted bounds, the median split-Gaussian reconstruction had 99.3% of measured area, 104.3% of measured height and 98.2% of measured width. The corresponding local-replay medians were 100% for all three.
 
-Open `demo/untargeted/hybrid_shortlist.ipynb` in the checkout for the matched chromatogram, full shortlist comparisons and apple marker ranks. Its compact inputs include the design manifests, spike truth, input checksums and slot assignments. These are in `demo/untargeted/reference/hybrid/`.
+The worked notebook shows a matched chromatogram, the shortlist comparisons and the apple marker ranks using the compact results shipped in the repository. You can inspect them without downloading the raw acquisitions. [Worked notebook](https://github.com/glasgowcompbio/vimms/blob/620e20b/demo/untargeted/hybrid_shortlist.ipynb) · [Counts for every cohort and method](https://github.com/glasgowcompbio/vimms/blob/620e20b/demo/untargeted/reference/hybrid/comparison.csv) · [Slot assignments and supporting tables](https://github.com/glasgowcompbio/vimms/tree/620e20b/demo/untargeted/reference/hybrid)

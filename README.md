@@ -9,8 +9,10 @@ To solve this, we introduce the **V**irtual **M**etabolomics **M**ass **S**pectr
 # Quick Start & Documentation
 
 Eager to start using ViMMS? Take advantage of these resources:
+
 - [Installation guide](pages/installation.md).
 - [Test an untargeted pipeline](docs/untargeted_benchmark.md) with a six-injection fixture and a worked XCMS/CAMERA notebook.
+- See how many distinct changing compounds fit into ten follow-up slots when XCMS ions are ranked individually or grouped with CAMERA. [Study results](docs/hybrid_shortlist.md#results-from-the-recreated-study) · [Reproduce the study from public data](docs/hybrid_shortlist.md#run-from-raw-data)
 - Visit our project documentation page: [![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://glasgowcompbio.github.io/vimms/)
 - Our [Demo folder](https://github.com/glasgowcompbio/vimms/tree/main/demo) contains notebooks that demonstrate how to use the framework in a simulated environment.
 - For specific examples that accompany our publications, see the [Example folder](https://github.com/glasgowcompbio/vimms/tree/main/examples).

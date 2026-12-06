@@ -14,7 +14,7 @@ import pandas as pd
 
 from vimms.Environment import Environment
 from vimms.MeasuredMatrix import MeasuredMatrix
-from .generate import PANEL
+from .panel import PANEL
 from .hybrid_design import DESIGNS, fit_donor, panel, draw_spikes, private_truth
 from .hybrid_inputs import IMAGE, REFERENCE, inputs, run_r, study_files
 from .hybrid_fidelity import fidelity

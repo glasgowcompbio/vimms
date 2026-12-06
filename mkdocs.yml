@@ -69,7 +69,6 @@ nav:
   - Home: README.md
   - User Guide:
       - Simulation Overview: simulation_overview.md
-      - Untargeted Pipeline Benchmark: untargeted_benchmark.md
       - Replaying measured injections: hybrid_shortlist.md
       - Creating Chemicals: chemicals.md
       - Running Controllers: controllers.md

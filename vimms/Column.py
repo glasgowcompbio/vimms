@@ -120,7 +120,7 @@ class LinearColumn(Column):
     A column with linear drift in the RT
     """
 
-    def __init__(self, dataset, noise_sd, intercept_params, linear_params, rng=None):
+    def __init__(self, dataset, noise_sd, intercept_params, linear_params):
         """
         Create a linear drift column
         Args:
@@ -131,20 +131,28 @@ class LinearColumn(Column):
         """
         self.intercept_params = intercept_params
         self.linear_params = linear_params
-        self._rng = rng
-        normal = np.random.normal if rng is None else rng.normal
-        self.intercept_term = normal(*intercept_params)
-        self.linear_term = normal(*linear_params)
+        self.intercept_term = np.random.normal(self.intercept_params[0], self.intercept_params[1])
+        self.linear_term = np.random.normal(self.linear_params[0], self.linear_params[1])
         super().__init__(dataset, noise_sd)
 
     @staticmethod
-    def from_fixed_offsets(dataset, noise_sd, intercept_term, linear_term, rng=None):
-        """Build a column with fixed drift and optionally seeded per-chemical noise."""
-        column = LinearColumn(dataset, noise_sd, (0, 0), (0, 0), rng=rng)
-        column.intercept_term = intercept_term
-        column.linear_term = linear_term
-        column.offsets, column.true_drift_function = column._get_offsets()
-        return column
+    def from_fixed_offsets(dataset, noise_sd, intercept_term, linear_term):
+        """
+        From fixed offsets
+
+        Args:
+            dataset:
+            noise_sd:
+            intercept_term:
+            linear_term:
+
+        Returns: ???
+
+        """
+        new = LinearColumn(dataset, noise_sd, (0, 0), (0, 0))
+        new.intercept_term, new.linear_term = intercept_term, linear_term
+        new.offsets, new.true_drift_function = new._get_offsets()
+        return new
 
     def _get_offsets(self):
         """
@@ -154,9 +162,7 @@ class LinearColumn(Column):
 
         """
         true_offset_function = self.intercept_term + self.linear_term * self.dataset_apex_rts
-        rng = getattr(self, "_rng", None)  # Columns saved before seeded noise have no RNG.
-        normal = np.random.normal if rng is None else rng.normal
-        offsets = true_offset_function + normal(0, self.noise_sd, len(self.dataset))
+        offsets = true_offset_function + np.random.normal(0, self.noise_sd, len(self.dataset))
         return offsets, true_offset_function
 
     def drift_fn(self, roi, injection_number):

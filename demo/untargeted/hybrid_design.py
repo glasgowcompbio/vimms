@@ -9,7 +9,7 @@ from vimms.Chemicals import ChemicalMixtureFromPeakTable
 from vimms.Chromatograms import SplitGaussianChromatogram
 from vimms.Common import POSITIVE, get_adduct_terms
 from vimms.MeasuredMatrix import MeasuredMatrix
-from .generate import PANEL, benchmark_chemical
+from .panel import PANEL, benchmark_chemical
 
 
 @dataclass(frozen=True)

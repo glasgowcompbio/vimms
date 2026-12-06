@@ -47,13 +47,6 @@ For each selected representative, the scorer looks up designed ions within the m
 
 The four simulation designs are the full dialysate gradient, the 560–640 s dialysate interval, and two 385–470 s apple designs. The seed-101 apple design also attempts OBI-Warp on all three arms and scores all three on recorded retention times. The seed-102 apple design places C03 and C06 at the same nominal apex, halves C06 in cases and fixes the adduct ratio. This recreation starts from public benchmark commit `3052c69`. The earlier local code, exact spike draws and per-slot reference files were unavailable. Historical counts in `earlier_shortlists.csv` come from the earlier report. New outputs include per-slot evidence, and the notebook compares the counts for which a historical value was reported.
 
-The optional 120-setting dialysate sweep can reuse the reference run's per-donor bounds. It crosses five seeds, three C06 responses, four C03–C06 spacings and two adduct settings.
-
-```bash
-poetry run python -m demo.untargeted.hybrid_grid --data-dir ./study/raw \
-    --reference-dir ./study/results --output-dir ./study/grid
-```
-
 ## Results from the recreated study
 
 Each cell gives the number of distinct changing parents in ten slots, in order of individual-ion ranking, shape grouping and abundance grouping. Six parents changed in each digital panel.

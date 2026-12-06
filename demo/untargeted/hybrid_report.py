@@ -1,5 +1,6 @@
 """Collect the compact notebook inputs and compare against the reported aggregate counts."""
 
+import hashlib
 import json
 import shutil
 
@@ -11,10 +12,24 @@ from .hybrid_inputs import REFERENCE
 def collect(output, designs):
     result = output / "report"
     result.mkdir(exist_ok=True)
+
+    def digest(path):
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    raw_inputs = pd.read_csv(REFERENCE / "hybrid_inputs.csv")[["file", "sha256"]]
+    raw_inputs.to_csv(result / "input_checksums.csv", index=False)
+    checksums = {p.name: digest(p) for p in sorted((output / "bounds").glob("*.csv"))}
+    settings = {
+        "bound_checksums": checksums,
+        "xcms_script_sha256": digest(REFERENCE / "hybrid_xcms.R"),
+    }
+    (result / "processing.json").write_text(json.dumps(settings, indent=2) + "\n")
     scores, slots, manifests = [], [], {}
     for design in designs:
         root = output / design.name
         manifests[design.name] = json.loads((root / "design.json").read_text())
+        manifests[design.name]["panel"] = pd.read_csv(root / "panel.csv").to_dict("records")
         scores.append(
             pd.read_csv(root / "scores.csv").assign(cohort=design.name, evidence="simulation")
         )

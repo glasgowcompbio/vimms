@@ -320,6 +320,9 @@ class IndependentMassSpectrometer:
     independent of each other i.e. there's no ion supression effect.
     """
 
+    # Older serialized instruments have ordinary simulated scan timing.
+    measured_matrix = None
+
     MS_SCAN_ARRIVED = "MsScanArrived"
     ACQUISITION_STREAM_OPENING = "AcquisitionStreamOpening"
     ACQUISITION_STREAM_CLOSED = "AcquisitionStreamClosing"
@@ -407,6 +410,8 @@ class IndependentMassSpectrometer:
 
         self.scan_duration_dict = scan_duration
         self.skip_ms2_spectra_generation = skip_ms2_spectra_generation
+        if measured_matrix is not None and measured_matrix.polarity != ionisation_mode:
+            raise ValueError("Instrument polarity differs from the recorded MS1 acquisition")
         self.measured_matrix = measured_matrix
         if not np.isfinite(resolution_ppm) or resolution_ppm < 0:
             raise ValueError("resolution_ppm must be finite and nonnegative")
@@ -430,6 +435,10 @@ class IndependentMassSpectrometer:
         Returns: a newly generated scan
 
         """
+        if self.measured_matrix is not None:
+            if self.idx - INITIAL_SCAN_ID >= len(self.measured_matrix.times):
+                return None
+
         # if no params passed in, then try to get one from the queue
         if params is None:
             # Get the next set of params from the outgoing tasks.
@@ -658,6 +667,19 @@ class IndependentMassSpectrometer:
         ms1_source_collision_energy = params.get(ScanParameters.SOURCE_CID_ENERGY)
         ms_level = params.get(ScanParameters.MS_LEVEL)
 
+        if self.measured_matrix is not None:
+            index = self.idx - INITIAL_SCAN_ID
+            window = (min_measurement_mz, max_measurement_mz)
+            if (
+                ms_level != 1
+                or scan_time != self.measured_matrix.times[index]
+                or not np.array_equal(window, self.measured_matrix.windows[index])
+                or params.get(ScanParameters.POLARITY) != self.ionisation_mode
+            ):
+                raise ValueError(
+                    "Recorded acquisition requires its original MS1 schedule and windows"
+                )
+
         # compute isolation window, depending on whether it's MS1 or MS2 scan
         isolation_windows = self._get_isolation_windows(
             max_measurement_mz, min_measurement_mz, ms_level, params
@@ -707,9 +729,6 @@ class IndependentMassSpectrometer:
             scan_intensities = np.concatenate([scan_intensities, spike_intensities])
 
         if self.measured_matrix is not None:
-            index = self.idx - INITIAL_SCAN_ID
-            if ms_level != 1 or scan_time != self.measured_matrix.times[index]:
-                raise ValueError("Recorded acquisition requires its original MS1 schedule")
             scan_mzs, scan_intensities = self.measured_matrix.mix(
                 index, scan_mzs, scan_intensities, self.resolution_ppm
             )

@@ -284,8 +284,11 @@ class Environment:
         """
         mzml_filename = self._get_out_file(out_dir, out_file)
         if mzml_filename is not None:
-            writer = MzmlWriter("my_analysis", self.controller.scans,
-                                preserve_empty=self.mass_spec.measured_matrix is not None)
+            writer = MzmlWriter(
+                "my_analysis",
+                self.controller.scans,
+                preserve_empty=getattr(self.mass_spec, "measured_matrix", None) is not None,
+            )
             writer.write_mzML(mzml_filename)
             logger.debug("Created mzML file %s" % mzml_filename)
 

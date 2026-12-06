@@ -1036,7 +1036,7 @@ class ChemicalMixtureFromPeakTable:
         if n_chemicals is not None and n_chemicals < len(result):
             rng = np.random.default_rng() if rng is None else rng
             result = [result[i] for i in rng.choice(len(result), n_chemicals, replace=False)]
-        result = [copy.copy(c) for c in result]
+        result = copy.deepcopy(result)
         if ms_levels == 2:
             sampler = ms2_sampler or self.ms2_sampler or UniformMS2Sampler()
             for chemical in result:

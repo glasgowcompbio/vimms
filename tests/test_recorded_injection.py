@@ -40,7 +40,10 @@ def test_reconstruction_after_sampling(tmp_path):
     matrix = MeasuredMatrix(times, [([150, 220], [10 + y, 5 + y]) for y in signal])
     table = pd.DataFrame(dict(mz=[150, 220], rt=[10, 10], rtmin=4, rtmax=16))
     fit = ChemicalMixtureFromPeakTable.from_xcms(table, matrix=matrix, shape="local")
-    assert len(fit.sample(1, ms_levels=2)[0].children) > 0
+    subset, = fit.sample(1, ms_levels=2)
+    assert subset.children
+    subset.chromatogram.intensities[:] = 0
+    subset.adducts[POSITIVE].clear()
     injection = fit.reconstructed_injection()
     assert len(injection.chemicals) == 2 and all(c.children is None for c in injection.chemicals)
     env = Environment.from_measured_matrix(injection)
@@ -110,3 +113,16 @@ def test_cdf_time_units_and_polarity(tmp_path):
     assert matrix.spectra[0][1][0] == 80
     with pytest.raises(ValueError, match="Polarity"):
         MeasuredMatrix.read(path, polarity=POSITIVE)
+
+
+def test_recording_rejects_incompatible_instrument_and_scan_window():
+    from vimms.Common import get_default_scan_params
+    from vimms.MassSpec import IndependentMassSpectrometer
+
+    matrix = MeasuredMatrix([1.0], [([150.0], [20.0])], (100.0, 200.0))
+    with pytest.raises(ValueError, match="polarity"):
+        IndependentMassSpectrometer(NEGATIVE, [], measured_matrix=matrix)
+    instrument = IndependentMassSpectrometer(POSITIVE, [], measured_matrix=matrix)
+    instrument.time = 1.0
+    with pytest.raises(ValueError, match="schedule and windows"):
+        instrument.step(params=get_default_scan_params(), call_controller=False)

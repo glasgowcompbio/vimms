@@ -40,7 +40,7 @@ def test_reconstruction_after_sampling(tmp_path):
     matrix = MeasuredMatrix(times, [([150, 220], [10 + y, 5 + y]) for y in signal])
     table = pd.DataFrame(dict(mz=[150, 220], rt=[10, 10], rtmin=4, rtmax=16))
     fit = ChemicalMixtureFromPeakTable.from_xcms(table, matrix=matrix, shape="local")
-    subset, = fit.sample(1, ms_levels=2)
+    (subset,) = fit.sample(1, ms_levels=2)
     assert subset.children
     subset.chromatogram.intensities[:] = 0
     subset.adducts[POSITIVE].clear()
@@ -61,6 +61,20 @@ def test_unresolved_observations_stay_in_residual():
     assert fit.provenance.status.tolist() == ["overlap", "overlap"]
     assert fit.sample() == []
     assert fit.residual.spectra[0][1][0] == 10
+
+
+def test_empty_xcms_table_preserves_recorded_signal():
+    matrix = MeasuredMatrix([1.0], [([150.0], [20.0])])
+    table = pd.DataFrame(columns=["mz", "rt", "rtmin", "rtmax"])
+    fit = ChemicalMixtureFromPeakTable.from_xcms(table, matrix=matrix)
+    assert fit.provenance.status.empty
+    env = Environment.from_measured_matrix(fit.reconstructed_injection())
+    env.run()
+    np.testing.assert_array_equal(env.controller.scans[1][0].intensities, [20.0])
+    with pytest.raises(ValueError, match="integration bounds"):
+        ChemicalMixtureFromPeakTable.from_xcms(
+            pd.DataFrame([dict(mz=150.0, rt=1.0, rtmin=3.0, rtmax=0.0)]), matrix=matrix
+        )
 
 
 @pytest.mark.parametrize("polarity", [POSITIVE, NEGATIVE])

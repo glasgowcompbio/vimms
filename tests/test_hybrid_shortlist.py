@@ -56,3 +56,4 @@ def test_unassigned_camera_features_each_get_a_slot():
     )
     ranked = rank_features(features, samples)
     assert ranked.loc[ranked.method == "shape", "feature_id"].tolist() == ["B", "A"]
+    assert rank_features(features.assign(c=0, t=0), samples).empty

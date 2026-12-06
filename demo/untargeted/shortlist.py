@@ -12,7 +12,7 @@ def rank_features(features, samples, budget=10):
     keep = (detected[:, case].mean(axis=1) >= 0.5) | (detected[:, ~case].mean(axis=1) >= 0.5)
     values = np.where(detected, values, 0.0)
     cases, controls = np.median(values[:, case], axis=1), np.median(values[:, ~case], axis=1)
-    floor = np.quantile(values[detected], 0.1) / 2
+    floor = np.quantile(values[detected], 0.1) / 2 if keep.any() else np.nan
     ranked = features.loc[keep, ["feature_id", "mz", "rt", "shape", "abundance"]].copy()
     ranked["log2_change"] = np.log2((cases[keep] + floor) / (controls[keep] + floor))
     ranked["score"] = abs(ranked.log2_change)

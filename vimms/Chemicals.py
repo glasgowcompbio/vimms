@@ -971,7 +971,7 @@ class ChemicalMixtureFromPeakTable:
         table = table.reset_index(drop=True)
         if "feature_id" not in table:
             table["feature_id"] = [f"peak-{i+1}" for i in table.index]
-        if table.feature_id.duplicated().any():
+        if table.feature_id.isna().any() or table.feature_id.duplicated().any():
             raise ValueError("Expected one row per feature ID in this injection")
         if shape not in ("local", "split_gaussian") or ppm <= 0 or not np.isfinite(ppm):
             raise ValueError("Invalid shape or mass tolerance")
@@ -980,11 +980,16 @@ class ChemicalMixtureFromPeakTable:
         if matrix is not None and polarity not in (None, matrix.polarity):
             raise ValueError("Peak polarity differs from source scan polarity")
         self.polarity = polarity or (matrix.polarity if matrix is not None else POSITIVE)
+        if self.polarity not in (POSITIVE, NEGATIVE):
+            raise ValueError("Unknown source polarity")
         self.ms2_sampler = ms2_sampler
         self._chemicals = []
         self.residual = None
         reserved = set()
         if matrix is not None:
+            bounds = table[["rtmin", "rtmax"]].to_numpy(dtype=float)
+            if not np.isfinite(bounds).all() or np.any(bounds[:, 0] > bounds[:, 1]):
+                raise ValueError("Expected finite XCMS integration bounds with rtmin <= rtmax")
             reserved = overlapping_peaks(table, ppm)
             residual = [y.astype(float, copy=True) for _, y in matrix.spectra]
         elif shape == "local":
@@ -1020,7 +1025,11 @@ class ChemicalMixtureFromPeakTable:
                     UnknownChemical.from_observed_ion(*values, polarity=self.polarity)
                 )
             records.append({"feature_id": row.feature_id, **info})
-        self.provenance = pd.DataFrame(records)
+        self.provenance = (
+            pd.DataFrame(records)
+            if records
+            else pd.DataFrame(columns=["feature_id", "status", "chemical_index"])
+        )
         if matrix is not None:
             self.residual = matrix.with_spectra(
                 [(m[y > 0], y[y > 0]) for (m, _), y in zip(matrix.spectra, residual)]

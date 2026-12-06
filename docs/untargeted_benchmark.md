@@ -1,6 +1,6 @@
 # Test an untargeted LC–MS pipeline
 
-Use a known mixture to check feature detection, alignment, ion grouping and quantification. The [worked notebook](https://github.com/glasgowcompbio/vimms/blob/3052c69/demo/untargeted/benchmark.ipynb) follows three examples from raw spectra to a real XCMS/CAMERA result. From a source checkout, install the notebook dependencies with `poetry install --with dev`, then open the notebook and run all cells.
+Use a known mixture to check feature detection, alignment, ion grouping and quantification. The [worked notebook](https://github.com/glasgowcompbio/vimms/blob/d7e38cc/demo/untargeted/benchmark.ipynb) follows three examples from raw spectra to a real XCMS/CAMERA result. From a source checkout, install the notebook dependencies with `poetry install --with dev`, then open the notebook and run all cells.
 
 ```sh
 poetry run jupyter lab demo/untargeted/benchmark.ipynb

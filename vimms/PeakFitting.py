@@ -1,8 +1,13 @@
 """Build ViMMS chemicals from the picked peaks of a single injection."""
 
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
 
 from vimms.Chromatograms import EmpiricalChromatogram, SplitGaussianChromatogram
+from vimms.Common import NEGATIVE, POSITIVE
+from vimms.MeasuredMatrix import MeasuredMatrix
 
 
 def half_widths(times, intensity):
@@ -93,3 +98,88 @@ def fit_peak(matrix, row, ppm, shape, residual):
         height=height,
         relative_rmse=np.sqrt(np.mean((predicted - excess) ** 2)) / excess.max(),
     )
+
+
+def fit_xcms_table(table, matrix, shape, polarity, ppm, abundance, default_widths):
+    """Fit raw observations for one injection and retain one provenance row per input row."""
+    table = pd.read_csv(table) if isinstance(table, (str, Path)) else table.reset_index(drop=True)
+    if "feature_id" not in table:
+        table = table.assign(feature_id=[f"peak-{i+1}" for i in table.index])
+    if table.feature_id.isna().any() or table.feature_id.duplicated().any():
+        raise ValueError("Expected one row per feature ID in this injection")
+    if not np.isfinite(table[["rt", "mz"]].to_numpy(dtype=float)).all() or (table.mz <= 0).any():
+        raise ValueError("Invalid peak time or mass")
+    if shape not in ("local", "split_gaussian") or not np.isfinite(ppm) or ppm <= 0:
+        raise ValueError("Invalid shape or mass tolerance")
+    if isinstance(matrix, (str, Path)):
+        matrix = MeasuredMatrix.read(matrix, polarity=polarity)
+    if matrix is None:
+        if shape == "local":
+            raise ValueError("Local replay requires source scans")
+        polarity = POSITIVE if polarity is None else polarity
+        if polarity not in (POSITIVE, NEGATIVE):
+            raise ValueError("Unknown source polarity")
+        results = _table_peaks(table, abundance, default_widths)
+        residual = None
+    else:
+        if polarity not in (None, matrix.polarity):
+            raise ValueError("Peak polarity differs from source scan polarity")
+        polarity = matrix.polarity
+        results, residual = _recorded_peaks(table, matrix, ppm, shape)
+
+    observations, records = [], []
+    for feature_id, (ion, info) in zip(table.feature_id, results, strict=True):
+        if ion is not None:
+            info["chemical_index"] = len(observations)
+            observations.append(ion)
+        records.append({"feature_id": feature_id, **info})
+    provenance = (
+        pd.DataFrame(records)
+        if observations
+        else pd.DataFrame(records, columns=["feature_id", "status", "chemical_index"])
+    )
+    return observations, provenance, residual, polarity
+
+
+def _recorded_peaks(table, matrix, ppm, shape):
+    bounds = table[["rtmin", "rtmax"]].to_numpy(dtype=float)
+    if not np.isfinite(bounds).all() or np.any(bounds[:, 0] > bounds[:, 1]):
+        raise ValueError("Expected finite XCMS integration bounds with rtmin <= rtmax")
+    reserved = overlapping_peaks(table, ppm)
+    remaining = [y.astype(float, copy=True) for _, y in matrix.spectra]
+    fits = [
+        (
+            (None, {"status": "overlap"})
+            if row.Index in reserved
+            else fit_peak(matrix, row, ppm, shape, remaining)
+        )
+        for row in table.itertuples()
+    ]
+    residual = matrix.with_spectra(
+        [(m[y > 0], y[y > 0]) for (m, _), y in zip(matrix.spectra, remaining)]
+    )
+    return fits, residual
+
+
+def _table_peaks(table, abundance, default_widths):
+    fields = {"raw_area": "into", "corrected_area": "intb", "height": "maxo"}
+    if abundance not in fields:
+        raise ValueError(f"Unknown XCMS abundance measure: {abundance}")
+    for row in table.itertuples():
+        widths = (getattr(row, "left_hwhm", np.nan), getattr(row, "right_hwhm", np.nan))
+        missing = np.isnan(widths)
+        assumed = missing.any()
+        if assumed:
+            if default_widths is None:
+                raise ValueError("Supply both half-widths or default_widths")
+            widths = np.where(missing, default_widths, widths)
+        chrom = SplitGaussianChromatogram(*widths)
+        height = float(getattr(row, fields[abundance]))
+        if not np.isfinite(height) or height <= 0:
+            raise ValueError("Expected a finite positive peak abundance")
+        if abundance != "height":
+            height /= np.trapezoid(chrom.intensities, chrom.rts)
+        yield (row.mz, row.rt - chrom.get_apex_rt(), height, chrom), {
+            "status": "fitted",
+            "assumed_widths": assumed,
+        }

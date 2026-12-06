@@ -12,13 +12,6 @@ from vimms.PeakFitting import half_widths
 from .hybrid_design import fit_donor
 
 
-def trace(matrix, mass, ppm):
-    lo, hi = mass * (1 - ppm * 1e-6), mass * (1 + ppm * 1e-6)
-    return np.array(
-        [y[m.searchsorted(lo): m.searchsorted(hi, "right")].sum() for m, y in matrix.spectra]
-    )
-
-
 def width(times, signal):
     baseline = np.interp(times, times[[0, -1]], signal[[0, -1]])
     widths = half_widths(times, np.maximum(signal - baseline, 0))
@@ -57,8 +50,8 @@ def fidelity(source, bounds, out, design):
     df = pd.DataFrame(
         {
             "rt": matrix.times,
-            "measured": trace(replay, pick.mz, design.ppm),
-            "residual": trace(smooth.residual, pick.mz, design.ppm),
+            "measured": replay.ion_trace(pick.mz, design.ppm),
+            "residual": smooth.residual.ion_trace(pick.mz, design.ppm),
             "feature_id": feature_id,
             "mz": pick.mz,
             "rtmin": pick.rtmin,
@@ -74,7 +67,7 @@ def fidelity(source, bounds, out, design):
         checks[f"{shape}_relative_tic_error"] = (
             abs(measured_tic - reconstructed_tic).sum() / measured_tic.sum()
         )
-        df[shape] = trace(recon, pick.mz, design.ppm)
+        df[shape] = recon.ion_trace(pick.mz, design.ppm)
         records = []
         for r in regions.itertuples():
             lo, hi = matrix.times.searchsorted(r.rtmin), matrix.times.searchsorted(
@@ -83,18 +76,9 @@ def fidelity(source, bounds, out, design):
             times = matrix.times[lo:hi]
             if len(times) < 2:
                 continue
-            # Match the written matrix and reconstruction at the same m/z and integration bounds.
-            low, high = r.mz * (1 - design.ppm * 1e-6), r.mz * (1 + design.ppm * 1e-6)
-
-            def interval(src):
-                return np.array(
-                    [
-                        y[m.searchsorted(low): m.searchsorted(high, "right")].sum()
-                        for m, y in src.spectra[lo:hi]
-                    ]
-                )
-
-            measured, recreated = interval(matrix), interval(recon)
+            scans = slice(lo, hi)
+            measured = matrix.ion_trace(r.mz, design.ppm, scans)
+            recreated = recon.ion_trace(r.mz, design.ppm, scans)
             area = np.trapezoid(measured, times)
             if area > 0:
                 records.append(

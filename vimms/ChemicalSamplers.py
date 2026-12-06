@@ -10,9 +10,9 @@ from vimms.mass_spec_utils.data_import.mzml import MZMLFile
 from vimms.mass_spec_utils.library_matching.gnps import load_mgf
 
 from vimms.Chromatograms import (
+    EmpiricalChromatogram,
     FunctionalChromatogram,
     ConstantChromatogram,
-    EmpiricalChromatogram,
     SplitGaussianChromatogram,
 )
 from vimms.Common import (
@@ -517,7 +517,7 @@ class MZMLChromatogramSampler(ChromatogramSampler):
         logger.debug("Extracted {} good ROIs from {}".format(len(good), self.mzml_file_name))
         return good
 
-    def sample(self, formula, rt, intensity):
+    def sample(self, formula, rt, intensity) -> EmpiricalChromatogram:
         """
         Sample an empirical chromatogram extracted from the mzML file
         Args:
@@ -529,14 +529,7 @@ class MZMLChromatogramSampler(ChromatogramSampler):
 
         """
         roi_idx = np.random.choice(len(self.good_rois))
-        r = self.good_rois[roi_idx]
-        chromatogram = EmpiricalChromatogram(
-            np.array(r.rt_list),
-            np.array(r.mz_list),
-            np.array(r.intensity_list),
-            single_point_length=0.9,
-        )
-        return chromatogram
+        return self.good_rois[roi_idx].to_chromatogram()
 
 
 ###############################################################################

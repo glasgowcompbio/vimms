@@ -6,6 +6,10 @@ import pandas as pd
 
 def rank_features(features, samples, budget=10):
     """Rank by absolute log2 median area change, requiring detection in half of either arm."""
+    if set(samples.condition) != {"case", "control"}:
+        raise ValueError("Ranking requires both case and control samples with explicit labels")
+    if samples.sample_id.isna().any() or samples.sample_id.duplicated().any():
+        raise ValueError("Expected one row per sample ID")
     values = features[samples.sample_id].to_numpy(float)
     case = samples.condition.eq("case").to_numpy()
     detected = np.isfinite(values) & (values > 0)
@@ -55,16 +59,10 @@ def apple_evidence(markers, standards):
     for r in markers.itertuples():
         supported = False
         for matrix in standards:
-            indices = np.flatnonzero(abs(matrix.times - r.rt) <= 4)
-            heights = []
-            for i in indices:
-                mz, y = matrix.spectra[i]
-                gate = abs(mz - r.mz) <= r.mz * 20e-6
-                heights.append(y[gate].sum())
-            if (
-                len(heights) >= 3
-                and np.convolve(np.asarray(heights) >= 10, np.ones(3), "valid").max() == 3
-            ):
+            start = matrix.times.searchsorted(r.rt - 4)
+            stop = matrix.times.searchsorted(r.rt + 4, "right")
+            heights = matrix.ion_trace(r.mz, 20, slice(start, stop))
+            if len(heights) >= 3 and np.convolve(heights >= 10, np.ones(3), "valid").max() == 3:
                 supported = True
         rows.append(supported)
     return markers.assign(supported=rows)

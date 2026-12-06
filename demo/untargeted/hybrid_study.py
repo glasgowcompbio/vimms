@@ -113,14 +113,14 @@ def analyse_cohort(out, design, data):
     scores = []
     for mode in ("measured", "reconstructed", "peaks_only"):
         directory = out / mode
-        if design.name == "apple_window":
+        if design.alignment == "recorded":
             # Record whether sparse spectra align under the original method in this recreation.
             try:
                 run_r(
                     "analyse",
                     directory / "samples.csv",
                     directory / "obiwarp.csv",
-                    "apple",
+                    design.matrix,
                     data,
                     "obiwarp",
                     design.step,
@@ -128,9 +128,12 @@ def analyse_cohort(out, design, data):
             except subprocess.CalledProcessError as exc:
                 if exc.returncode != 42:
                     raise
+                (directory / "obiwarp.csv").unlink(missing_ok=True)
                 (directory / "alignment_failure.txt").write_text(
                     (directory / "obiwarp.log").read_text()
                 )
+            else:
+                (directory / "alignment_failure.txt").unlink(missing_ok=True)
         scores.append(
             analyse(
                 directory, design.matrix, design.alignment, design.step, data, design.ppm, truth

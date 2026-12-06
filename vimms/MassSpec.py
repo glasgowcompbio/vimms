@@ -435,9 +435,10 @@ class IndependentMassSpectrometer:
         Returns: a newly generated scan
 
         """
-        if self.measured_matrix is not None:
-            if self.idx - INITIAL_SCAN_ID >= len(self.measured_matrix.times):
-                return None
+        if self.measured_matrix is not None and self.idx - INITIAL_SCAN_ID >= len(
+            self.measured_matrix.times
+        ):
+            return None
 
         # if no params passed in, then try to get one from the queue
         if params is None:
@@ -621,7 +622,7 @@ class IndependentMassSpectrometer:
         if self.measured_matrix is not None:
             index = self.idx - INITIAL_SCAN_ID
             times = self.measured_matrix.times
-            self.time = times[index] if index < len(times) else np.nextafter(times[-1], np.inf)
+            self.time = times[index] if index < len(times) else self.measured_matrix.end_time
             return self.time - current_rt
 
         # sample scan duration from dictionary
@@ -669,16 +670,7 @@ class IndependentMassSpectrometer:
 
         if self.measured_matrix is not None:
             index = self.idx - INITIAL_SCAN_ID
-            window = (min_measurement_mz, max_measurement_mz)
-            if (
-                ms_level != 1
-                or scan_time != self.measured_matrix.times[index]
-                or not np.array_equal(window, self.measured_matrix.windows[index])
-                or params.get(ScanParameters.POLARITY) != self.ionisation_mode
-            ):
-                raise ValueError(
-                    "Recorded acquisition requires its original MS1 schedule and windows"
-                )
+            self.measured_matrix.validate_scan(index, scan_time, params)
 
         # compute isolation window, depending on whether it's MS1 or MS2 scan
         isolation_windows = self._get_isolation_windows(

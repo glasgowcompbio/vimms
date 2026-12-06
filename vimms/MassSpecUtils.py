@@ -246,30 +246,33 @@ def _generate_batch(chems, scan_time, cdc, with_intensity):
     assert len(all_chems) == len(all_chrom_intensity_arr)
 
     row_count = len(all_chems)
-    peaks = np.empty(row_count)
-    which_isotopes = np.empty(row_count)
-    which_adducts = np.empty(row_count)
-
-    if row_count > 0:
-        data = all_data[:, ISOTOPE_MZ_IDX: CHROM_MZ_IDX + 1]
-        peaks = calculate_chem_ms1_peaks(
-            data,
-            all_chrom_mz_arr,
-            all_chrom_rt_arr,
-            all_chrom_intensity_arr,
-            chrom_shape_cutoff,
-            chrom_shape_parameters,
-            chrom_type,
-            distribution_name,
-            scan_time,
-            with_intensity,
+    if not row_count:
+        return (
+            np.empty(0, dtype=object),
+            np.empty(0, dtype=int),
+            np.empty(0, dtype=int),
+            np.empty((0, 5)),
         )
 
-        which_isotopes = all_data[:, WHICH_ISOTOPES_IDX].astype(int)
-        which_adducts = all_data[:, WHICH_ADDUCTS_IDX].astype(int)
+    data = all_data[:, ISOTOPE_MZ_IDX: CHROM_MZ_IDX + 1]
+    peaks = calculate_chem_ms1_peaks(
+        data,
+        all_chrom_mz_arr,
+        all_chrom_rt_arr,
+        all_chrom_intensity_arr,
+        chrom_shape_cutoff,
+        chrom_shape_parameters,
+        chrom_type,
+        distribution_name,
+        scan_time,
+        with_intensity,
+    )
+
+    which_isotopes = all_data[:, WHICH_ISOTOPES_IDX].astype(int)
+    which_adducts = all_data[:, WHICH_ADDUCTS_IDX].astype(int)
 
     assert row_count == len(peaks)
-    return np.array(all_chems), which_isotopes, which_adducts, peaks
+    return np.asarray(all_chems, dtype=object), which_isotopes, which_adducts, peaks
 
 
 class ChemDataCollector:

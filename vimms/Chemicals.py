@@ -1,7 +1,4 @@
-"""
-Provides implementation of Chemicals objects that are used as input
-to the simulation.
-"""
+"""Chemical models, mixtures and generators used by the simulator."""
 
 import copy
 import itertools
@@ -11,7 +8,6 @@ from collections import deque
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 from loguru import logger
 
 from vimms.ChemicalSamplers import (
@@ -19,7 +15,7 @@ from vimms.ChemicalSamplers import (
     GaussianChromatogramSampler,
     UniformMS2Sampler,
 )
-from vimms.Chromatograms import EmpiricalChromatogram, SplitGaussianChromatogram
+from vimms.Chromatograms import EmpiricalChromatogram, SplitGaussianChromatogram  # noqa: F401
 from vimms.Common import (
     Formula,
     DummyFormula,
@@ -39,7 +35,7 @@ from vimms.Common import (
 from vimms.IsotopeDistribution import get_isotope_peaks
 from vimms.Noise import GaussianPeakNoise
 from vimms.MeasuredMatrix import MeasuredMatrix, RecordedInjection
-from vimms.PeakFitting import fit_peak, overlapping_peaks
+from vimms.PeakFitting import fit_xcms_table
 from vimms.Roi import make_roi, RoiBuilderParams
 
 
@@ -880,24 +876,10 @@ class ChemicalMixtureFromMZML:
         """
         self.mzml_file_name = mzml_file_name
         self.ms2_sampler = ms2_sampler
-        self.roi_params = roi_params
-
-        if roi_params is None:
-            self.roi_params = RoiBuilderParams()
-
-        self.good_rois = self._extract_rois()
+        self.roi_params = RoiBuilderParams() if roi_params is None else roi_params
+        self.good_rois = make_roi(str(mzml_file_name), self.roi_params)
+        logger.debug("Extracted {} good ROIs from {}", len(self.good_rois), mzml_file_name)
         assert len(self.good_rois) > 0
-
-    def _extract_rois(self):
-        """
-        Extract good ROIs from the mzML file.
-        Good ROI are ROIs that have been filtered according to certain criteria.
-
-        Returns: the list of good ROI objects
-        """
-        good = make_roi(str(self.mzml_file_name), self.roi_params)
-        logger.debug("Extracted {} good ROIs from {}".format(len(good), self.mzml_file_name))
-        return good
 
     def sample(self, n_chemicals, ms_levels, source_polarity=POSITIVE):
         """
@@ -924,15 +906,7 @@ class ChemicalMixtureFromMZML:
             rt = r.rt_list[0]  # this is in seconds
             max_intensity = max(r.intensity_list)
 
-            # make a chromatogram object
-            chromatogram = EmpiricalChromatogram(
-                np.array(r.rt_list),
-                np.array(r.mz_list),
-                np.array(r.intensity_list),
-                single_point_length=0.9,
-            )
-
-            # make a chemical
+            chromatogram = r.to_chromatogram()
             if source_polarity in (POSITIVE, NEGATIVE):
                 new_chemical = UnknownChemical.from_observed_ion(
                     mz, rt, max_intensity, chromatogram, source_polarity
@@ -959,7 +933,7 @@ class ChemicalMixtureFromPeakTable:
     def __init__(
         self,
         table,
-        matrix=None,
+        matrix: MeasuredMatrix | str | Path | None = None,
         shape="split_gaussian",
         polarity=None,
         ppm=5,
@@ -967,73 +941,13 @@ class ChemicalMixtureFromPeakTable:
         default_widths=None,
         ms2_sampler=None,
     ):
-        table = pd.read_csv(table) if isinstance(table, (str, Path)) else table.copy()
-        table = table.reset_index(drop=True)
-        if "feature_id" not in table:
-            table["feature_id"] = [f"peak-{i+1}" for i in table.index]
-        if table.feature_id.isna().any() or table.feature_id.duplicated().any():
-            raise ValueError("Expected one row per feature ID in this injection")
-        if shape not in ("local", "split_gaussian") or ppm <= 0 or not np.isfinite(ppm):
-            raise ValueError("Invalid shape or mass tolerance")
-        if isinstance(matrix, (str, Path)):
-            matrix = MeasuredMatrix.read(matrix, polarity=polarity)
-        if matrix is not None and polarity not in (None, matrix.polarity):
-            raise ValueError("Peak polarity differs from source scan polarity")
-        self.polarity = polarity or (matrix.polarity if matrix is not None else POSITIVE)
-        if self.polarity not in (POSITIVE, NEGATIVE):
-            raise ValueError("Unknown source polarity")
-        self.ms2_sampler = ms2_sampler
-        self._chemicals = []
-        self.residual = None
-        reserved = set()
-        if matrix is not None:
-            bounds = table[["rtmin", "rtmax"]].to_numpy(dtype=float)
-            if not np.isfinite(bounds).all() or np.any(bounds[:, 0] > bounds[:, 1]):
-                raise ValueError("Expected finite XCMS integration bounds with rtmin <= rtmax")
-            reserved = overlapping_peaks(table, ppm)
-            residual = [y.astype(float, copy=True) for _, y in matrix.spectra]
-        elif shape == "local":
-            raise ValueError("Local replay requires source scans")
-        records = []
-        for row in table.itertuples():
-            if not np.isfinite([row.rt, row.mz]).all() or row.mz <= 0:
-                raise ValueError("Invalid peak time or mass")
-            if row.Index in reserved:
-                values, info = None, {"status": "overlap"}
-            elif matrix is not None:
-                values, info = fit_peak(matrix, row, ppm, shape, residual)
-            else:
-                widths = (getattr(row, "left_hwhm", np.nan), getattr(row, "right_hwhm", np.nan))
-                assumed = not np.isfinite(widths).all()
-                if assumed and default_widths is None:
-                    raise ValueError("Supply both half-widths or default_widths")
-                chrom = SplitGaussianChromatogram(*(default_widths if assumed else widths))
-                field = {"raw_area": "into", "corrected_area": "intb", "height": "maxo"}[abundance]
-                value = float(getattr(row, field))
-                if not np.isfinite(value) or value <= 0:
-                    raise ValueError("Expected a finite positive peak abundance")
-                height = (
-                    value
-                    if abundance == "height"
-                    else value / np.trapezoid(chrom.intensities, chrom.rts)
-                )
-                values = row.mz, row.rt - chrom.get_apex_rt(), height, chrom
-                info = {"status": "fitted", "assumed_widths": assumed}
-            if values is not None:
-                info["chemical_index"] = len(self._chemicals)
-                self._chemicals.append(
-                    UnknownChemical.from_observed_ion(*values, polarity=self.polarity)
-                )
-            records.append({"feature_id": row.feature_id, **info})
-        self.provenance = (
-            pd.DataFrame(records)
-            if records
-            else pd.DataFrame(columns=["feature_id", "status", "chemical_index"])
+        observations, self.provenance, self.residual, self.polarity = fit_xcms_table(
+            table, matrix, shape, polarity, ppm, abundance, default_widths
         )
-        if matrix is not None:
-            self.residual = matrix.with_spectra(
-                [(m[y > 0], y[y > 0]) for (m, _), y in zip(matrix.spectra, residual)]
-            )
+        self.ms2_sampler = ms2_sampler
+        self._chemicals = [
+            UnknownChemical.from_observed_ion(*ion, polarity=self.polarity) for ion in observations
+        ]
 
     def sample(
         self, n_chemicals=None, ms_levels=1, source_polarity=None, *, rng=None, ms2_sampler=None

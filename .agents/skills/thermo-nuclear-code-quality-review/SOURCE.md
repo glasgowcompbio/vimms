@@ -1,0 +1,1 @@
+Copied from Cursor Team Kit at commit `ab87fbc2134ca71833bfb23e44ac4cb398960053`. The accompanying MIT license applies to this skill. [Upstream source](https://github.com/cursor/plugins/tree/ab87fbc2134ca71833bfb23e44ac4cb398960053/cursor-team-kit/skills/thermo-nuclear-code-quality-review)

@@ -59,6 +59,7 @@ def test_unresolved_observations_stay_in_residual():
     picks = pd.DataFrame(dict(mz=[100, 100.0002], rt=6, rtmin=1, rtmax=10))
     fit = ChemicalMixtureFromPeakTable.from_xcms(picks, matrix=matrix)
     assert fit.provenance.status.tolist() == ["overlap", "overlap"]
+    assert fit.provenance.chemical_index.isna().all()
     assert fit.sample() == []
     assert fit.residual.spectra[0][1][0] == 10
 
@@ -140,3 +141,76 @@ def test_recording_rejects_incompatible_instrument_and_scan_window():
     instrument.time = 1.0
     with pytest.raises(ValueError, match="schedule and windows"):
         instrument.step(params=get_default_scan_params(), call_controller=False)
+
+
+def test_mixed_chromatograms_with_an_empty_polarity_batch():
+    from vimms.Chemicals import UnknownChemical
+    from vimms.Chromatograms import ConstantChromatogram, SplitGaussianChromatogram
+    from vimms.MassSpecUtils import ChemDataCollector, generate_chem_ms1_peaks
+
+    silent = UnknownChemical.from_observed_ion(140, 0, 100, ConstantChromatogram(), NEGATIVE)
+    silent.adducts[POSITIVE] = []
+    chrom = SplitGaussianChromatogram(1, 2)
+    visible = UnknownChemical.from_observed_ion(160, -chrom.get_apex_rt(), 500, chrom, POSITIVE)
+    for with_intensity in (True, False):
+        parents, isotopes, adducts, peaks = generate_chem_ms1_peaks(
+            [silent, visible, silent], 0.0, ChemDataCollector(POSITIVE), with_intensity
+        )
+        assert list(parents) == [visible]
+        assert isotopes.dtype.kind == adducts.dtype.kind == "i"
+        assert peaks.shape == (1, 5)
+        assert peaks[0, 0] == pytest.approx(160)
+        if with_intensity:
+            assert peaks[0, 1] == pytest.approx(500)
+
+
+def test_mixed_centroids_can_be_used_as_a_recording():
+    matrix = MeasuredMatrix([1], [([100, 200], [0, 5])])
+    mixed = matrix.mix(0, [100, 99, 150, 150], [0, 3, 0, 4], 5)
+    result = matrix.with_spectra([mixed])
+    np.testing.assert_array_equal(result.spectra[0][0], [99, 100, 150, 200])
+    np.testing.assert_array_equal(result.ion_trace(150, 5), [4])
+    with pytest.raises(ValueError, match="sorted"):
+        MeasuredMatrix([1], [(np.array([200, 100], dtype=np.uint32), [1, 3])])
+
+
+def test_table_defaults_fill_only_the_missing_side():
+    table = pd.DataFrame([dict(mz=200, rt=10, maxo=500, left_hwhm=1)])
+    fit = ChemicalMixtureFromPeakTable(table, default_widths=(3, 2), abundance="height")
+    (ion,) = fit.sample()
+    assert fit.provenance.assumed_widths.tolist() == [True]
+    apex = ion.chromatogram.get_apex_rt()
+    assert ion.chromatogram.get_relative_intensity(apex - 1) == pytest.approx(0.5)
+    assert ion.chromatogram.get_relative_intensity(apex + 2) == pytest.approx(0.5)
+
+
+def test_unlabelled_mzml_uses_the_supplied_polarity(tmp_path):
+    from lxml import etree
+
+    matrix = MeasuredMatrix([1], [([150], [5])], polarity=NEGATIVE)
+    path = tmp_path / "scan.mzML"
+    Environment.from_measured_matrix(matrix, output=path).run()
+    tree = etree.parse(str(path))
+    for term in tree.xpath('//*[@accession="MS:1000129"]'):
+        term.getparent().remove(term)
+    tree.write(str(path))
+    assert MeasuredMatrix.read(path, polarity=NEGATIVE).polarity == NEGATIVE
+    assert MeasuredMatrix.read(path).polarity == POSITIVE
+
+
+def test_mzxml_scan_can_override_run_centroiding(tmp_path):
+    pytest.importorskip("pyteomics.mzxml")
+    path = tmp_path / "centroiding.mzXML"
+    template = """<mzXML xmlns="http://sashimi.sourceforge.net/schema_revision/mzXML_3.2">
+    <msRun scanCount="1"><dataProcessing centroided="0"/>
+    <scan num="1" msLevel="1" peaksCount="1" retentionTime="PT1S"
+          polarity="any" startMz="50" endMz="200" {centroided}>
+      <peaks precision="32" byteOrder="network" pairOrder="m/z-int">QsgAAEEgAAA=</peaks>
+    </scan></msRun></mzXML>"""
+    path.write_text(template.format(centroided=""))
+    with pytest.raises(ValueError, match="centroid"):
+        MeasuredMatrix.read(path)
+    path.write_text(template.format(centroided='centroided="1"'))
+    matrix = MeasuredMatrix.read(path, polarity=NEGATIVE)
+    assert matrix.polarity == NEGATIVE
+    np.testing.assert_allclose(matrix.spectra[0], [[100], [10]])

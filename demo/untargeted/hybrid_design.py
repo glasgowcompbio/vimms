@@ -96,7 +96,7 @@ def draw_spikes(settings, design, condition, donor_jitter, rng):
 def private_truth(matrix, truth, ppm, spikes):
     """Score against the independently rendered panel; flag overlapping measured signal."""
     rows = []
-    for r in truth.sort_values("mz").itertuples():
+    for r in truth.sort_values(["parent", "mz"]).itertuples():
         if (
             rows
             and r.parent == rows[-1]["parent"]
@@ -108,35 +108,35 @@ def private_truth(matrix, truth, ppm, spikes):
         else:
             rows.append({k: getattr(r, k) for k in ["parent", "changing", "mz", "rt", "height"]})
     parents = dict(zip([p[0] for p in PANEL], spikes))
+    observed = []
     for row in rows:
-        m, t, h = row["mz"], row["rt"], row["height"]
         chem = parents[row["parent"]]
-        lo, hi = matrix.times.searchsorted(chem.get_min_rt()), matrix.times.searchsorted(
-            chem.get_max_rt(), "right"
-        )
+        lo = matrix.times.searchsorted(chem.get_min_rt())
+        hi = matrix.times.searchsorted(chem.get_max_rt(), "right")
         rt = matrix.times[lo:hi]
+        windows = matrix.windows[lo:hi]
         chrom = chem.chromatogram
-        signal = h * np.interp(rt - chem.rt, chrom.rts, chrom.intensities, left=0, right=0)
-        if len(rt):
-            row["rt"] = t = rt[signal.argmax()]
-            row["height"] = h = signal.max()
-        row["area"] = np.trapezoid(signal, rt) if len(rt) else 0.0
-        gate = m * ppm * 1e-6
-        overlap = any(
-            other["parent"] != row["parent"]
-            and abs(other["mz"] - m) <= gate
-            and abs(other["rt"] - t) <= 4
-            for other in rows
+        signal = row["height"] * np.interp(
+            rt - chem.rt, chrom.rts, chrom.intensities, left=0, right=0
         )
-        for i in range(
-            matrix.times.searchsorted(t - 3), matrix.times.searchsorted(t + 3, "right")
-        ):
-            masses, y = matrix.spectra[i]
-            if (
-                y[masses.searchsorted(m - gate): masses.searchsorted(m + gate, "right")].sum()
-                >= 0.1 * h
-            ):
-                overlap = True
-                break
-        row["ambiguous"] = overlap
-    return pd.DataFrame(rows)
+        signal[(row["mz"] < windows[:, 0]) | (row["mz"] > windows[:, 1])] = 0
+        if not np.any(signal > 0):
+            continue
+        row.update(rt=rt[signal.argmax()], height=signal.max(), area=np.trapezoid(signal, rt))
+        observed.append(row)
+
+    # Every comparison must use the acquired apex of both ions.
+    for row in observed:
+        mz, rt = row["mz"], row["rt"]
+        other_parent = any(
+            other["parent"] != row["parent"]
+            and abs(other["mz"] - mz) <= max(mz, other["mz"]) * ppm * 1e-6
+            and abs(other["rt"] - rt) <= 4
+            for other in observed
+        )
+        lo = matrix.times.searchsorted(rt - 3)
+        hi = matrix.times.searchsorted(rt + 3, "right")
+        background = matrix.ion_trace(mz, ppm, slice(lo, hi))
+        row["ambiguous"] = other_parent or np.any(background >= 0.1 * row["height"])
+    columns = ["parent", "changing", "mz", "rt", "height", "area", "ambiguous"]
+    return pd.DataFrame(observed, columns=columns).sort_values("mz", ignore_index=True)

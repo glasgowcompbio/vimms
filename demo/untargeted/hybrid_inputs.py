@@ -64,6 +64,7 @@ def run_r(action, source, output, profile, data_dir, *settings):
     with TemporaryDirectory(dir=output.parent) as tmp:
         script = Path(tmp) / "hybrid_xcms.R"
         script.write_bytes((REFERENCE / script.name).read_bytes())
+        staged = Path(tmp) / output.name
         cmd = [
             "docker",
             "run",
@@ -83,9 +84,10 @@ def run_r(action, source, output, profile, data_dir, *settings):
             "/study.R",
             action,
             str(source),
-            str(output),
+            str(staged),
             profile,
             *settings,
         ]
         with output.with_suffix(".log").open("w") as log:
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
+        staged.replace(output)

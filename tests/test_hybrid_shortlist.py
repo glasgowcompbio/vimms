@@ -57,3 +57,62 @@ def test_unassigned_camera_features_each_get_a_slot():
     ranked = rank_features(features, samples)
     assert ranked.loc[ranked.method == "shape", "feature_id"].tolist() == ["B", "A"]
     assert rank_features(features.assign(c=0, t=0), samples).empty
+
+
+def test_truth_uses_both_acquired_apices_and_respects_scan_windows():
+    from demo.untargeted.hybrid_design import private_truth
+    from vimms.Chemicals import UnknownChemical
+    from vimms.Chromatograms import SplitGaussianChromatogram
+    from vimms.Common import POSITIVE
+    from vimms.MeasuredMatrix import MeasuredMatrix
+
+    recording = MeasuredMatrix([0.0, 3.0], [([], []), ([], [])], (50, 200))
+    ions = pd.DataFrame(
+        {
+            "parent": ["C01", "C02", "C03", "C04"],
+            "changing": True,
+            "mz": [100, 100.0001, 300, 125],
+            "rt": [0, 4.5, 0, 80],
+            "height": 100,
+        }
+    )
+    chrom = SplitGaussianChromatogram(1, 1)
+    spikes = [
+        UnknownChemical.from_observed_ion(
+            r.mz, r.rt - chrom.get_apex_rt(), r.height, chrom, POSITIVE
+        )
+        for r in ions.itertuples()
+    ]
+    observed = private_truth(recording, ions, 5, spikes)
+    assert observed.parent.tolist() == ["C01", "C02"]
+    assert observed.rt.tolist() == [0, 3]
+    assert observed.ambiguous.tolist() == [True, True]
+
+
+def test_r_export_is_published_only_after_success(monkeypatch, tmp_path):
+    import subprocess
+    from pathlib import Path
+    import pytest
+    from demo.untargeted.hybrid_inputs import run_r
+
+    output = tmp_path / "features.csv"
+    output.write_text("previous table")
+
+    def interrupted(command, **kwargs):
+        Path(command[-2]).write_text("partial table")
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(subprocess, "run", interrupted)
+    with pytest.raises(subprocess.CalledProcessError):
+        run_r("bounds", tmp_path / "source.mzML", output, "apple", tmp_path)
+    assert output.read_text() == "previous table"
+
+
+def test_ranking_rejects_unlabelled_or_duplicate_samples():
+    import pytest
+
+    samples = pd.DataFrame({"sample_id": ["a", "b"], "condition": ["case", "unknown"]})
+    with pytest.raises(ValueError, match="explicit labels"):
+        rank_features(pd.DataFrame(), samples)
+    with pytest.raises(ValueError, match="sample ID"):
+        rank_features(pd.DataFrame(), samples.assign(sample_id="a", condition=["case", "control"]))

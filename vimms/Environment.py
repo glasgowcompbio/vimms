@@ -1,12 +1,11 @@
 import os
 from pathlib import Path
 
-import numpy as np
 import pylab as plt
 from loguru import logger
 from tqdm.auto import tqdm
 
-from vimms.Common import INITIAL_SCAN_ID, get_default_scan_params, save_obj
+from vimms.Common import save_obj
 from vimms.Controller.misc import FixedScansController
 from vimms.MeasuredMatrix import RecordedInjection
 from vimms.Evaluation import EvaluationData
@@ -70,19 +69,11 @@ class Environment:
         instrument = IndependentMassSpectrometer(
             matrix.polarity, chemicals, measured_matrix=matrix, resolution_ppm=resolution_ppm
         )
-        schedule = [
-            get_default_scan_params(
-                polarity=matrix.polarity,
-                default_ms1_scan_window=tuple(window),
-                scan_id=INITIAL_SCAN_ID + i,
-            )
-            for i, window in enumerate(matrix.windows)
-        ]
         return cls(
             instrument,
-            FixedScansController(schedule),
+            FixedScansController(matrix.scan_parameters()),
             matrix.times[0],
-            np.nextafter(matrix.times[-1], np.inf),
+            matrix.end_time,
             progress_bar=progress_bar,
             out_file=output,
         )

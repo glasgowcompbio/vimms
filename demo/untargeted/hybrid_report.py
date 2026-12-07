@@ -67,7 +67,6 @@ def collect(output, designs):
     counts.to_csv(result / "comparison.csv", index=False)
     window = output / "dialysate_window" / "measured"
     pd.read_csv(window / "features.csv").to_csv(result / "example_features.csv.gz", index=False)
-    shutil.copyfile(window / "samples.csv", result / "example_samples.csv")
     alignment = []
     for mode in ("measured", "reconstructed", "peaks_only"):
         directory = output / "apple_window" / mode

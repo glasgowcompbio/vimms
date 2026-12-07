@@ -18,7 +18,16 @@ A control donor supplies two acquisitions, one for each condition. A cohort uses
 
 ## Run from raw data
 
-Use Python 3.11 or 3.12 and Poetry. Start Docker, then run the commands below from the repository root. Allow several hours for the reference study and choose a new output directory for each run.
+Use Python 3.11 or 3.12 and start Docker. From the repository root, open the study notebook in the project environment.
+
+```bash
+poetry install --with dev -E mzxml
+poetry run jupyter lab demo/untargeted/hybrid_shortlist.ipynb
+```
+
+Select **Run All** to fetch the public data, run the reference experiment, check the target assignments and draw the figures. Allow several hours. Each run reuses verified inputs in `study/raw/` and writes its acquisitions, logs and report tables to a new directory under `study/runs/`. To redraw the figures from a completed run, set `existing_report` in the first code cell to its `report/` directory.
+
+You can also run the same experiment from the command line. The example below writes to `study/results/`. Choose a fresh output directory each time.
 
 ```bash
 poetry install -E mzxml
@@ -66,7 +75,7 @@ In the apple coelution design, shape grouping reduced five parents to three on b
 
 ### What happened in the physical apple experiment?
 
-Six of the nine documented apple compounds had supporting ions in the authentic standards. Across the three contrasts, all methods recovered zero of those six compounds in the first ten slots under both evidence rules. Looking further down the ranking shows how close each method came. Each cell below gives the rank of the first standard-supported ion, with 1 as the first available slot. The two evidence rules gave identical ranks. [Apple marker ranks](https://github.com/glasgowcompbio/vimms/blob/434e832/demo/untargeted/reference/hybrid/apple_marker_ranks.csv)
+Six of the nine documented apple compounds had supporting ions in the authentic standards. Across the three contrasts, all methods recovered zero of those six compounds in the first ten slots under both evidence rules. Looking further down the ranking shows how close each method came. Each cell below gives the rank of the first standard-supported ion, with 1 as the first available slot. The two evidence rules gave identical ranks. The full run writes these ranks to `report/apple_marker_ranks.csv`.
 
 | Apple contrast | Individual ions | Shape grouping | Abundance grouping |
 | --- | ---: | ---: | ---: |
@@ -80,4 +89,4 @@ The digitally spiked apple cohorts recovered two to five designed compounds depe
 
 The held-out dialysate comparison checked all 2,939 scan times and 3,788,337 centroids from the source mzXML against the written mzML. XCMS picked 25,271 peaks with this protocol, compared with 17,544 previously reported for this injection. ViMMS fitted 12,179 and left ambiguous or unsupported signal in the residual. Across the accepted bounds, the median split-Gaussian reconstruction had 99.3% of measured area, 104.3% of measured height and 98.2% of measured width. The corresponding local-replay medians were 100% for all three.
 
-The worked notebook shows a matched chromatogram, the shortlist comparisons and the apple marker ranks using the compact results shipped in the repository. You can inspect them without downloading the raw acquisitions. [Worked notebook](https://github.com/glasgowcompbio/vimms/blob/434e832/demo/untargeted/hybrid_shortlist.ipynb) · [Counts for every cohort and method](https://github.com/glasgowcompbio/vimms/blob/434e832/demo/untargeted/reference/hybrid/comparison.csv) · [Slot assignments and supporting tables](https://github.com/glasgowcompbio/vimms/tree/434e832/demo/untargeted/reference/hybrid)
+The executed study notebook contains the matched chromatogram, shortlist comparisons and experimental apple marker ranks. Open it to inspect the saved results. Run it to regenerate the detailed tables locally, including `report/comparison.csv` for the counts and `report/slots.csv.gz` for the individual target assignments.

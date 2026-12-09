@@ -7,7 +7,7 @@
 
 ## Six-injection benchmark
 
-From the repository root, run the following commands and choose **Run All**. The executed notebook shows the chromatograms, recovery of weak isotopes, grouping of co-eluting compounds and case/control area ratios. [Benchmark notebook](https://github.com/glasgowcompbio/vimms/blob/0787429/demo/untargeted/benchmark.ipynb)
+From the repository root, run the following commands and choose **Run All**. The executed notebook shows the chromatograms, recovery of weak isotopes, grouping of co-eluting compounds and case/control area ratios. [Benchmark notebook](https://github.com/glasgowcompbio/vimms/blob/30771a1a75dfc3798a20d4c1031e87077bc14aa3/demo/untargeted/benchmark.ipynb)
 
 ```sh
 poetry install --with dev
@@ -74,7 +74,7 @@ docker run --rm --network none -e OPENBLAS_NUM_THREADS=1 \
 
 ## Public-data shortlist study
 
-We compare three ways to select ten precursors for MS/MS. We rank individual XCMS features or select one feature per CAMERA group using either peak-shape or abundance correlations. Each shortlist is scored by the number of distinct changing compounds it represents. The executed notebook contains the digital spike counts, the physical apple marker ranks and a measured chromatogram alongside its ViMMS reconstruction. [Study notebook](https://github.com/glasgowcompbio/vimms/blob/0787429/demo/untargeted/hybrid_shortlist.ipynb)
+We compare three ways to select ten precursors for MS/MS. We rank individual XCMS features or select one feature per CAMERA group using either peak-shape or abundance correlations. Each shortlist is scored by the number of distinct changing compounds it represents. The executed notebook contains the digital spike counts, the physical apple marker ranks and a measured chromatogram alongside its ViMMS reconstruction. [Study notebook](https://github.com/glasgowcompbio/vimms/blob/30771a1a75dfc3798a20d4c1031e87077bc14aa3/demo/untargeted/hybrid_shortlist.ipynb)
 
 ### One physical injection, three digital acquisitions
 
@@ -107,9 +107,9 @@ poetry run python -m demo.untargeted.hybrid_study run --preset reference \
     --data-dir ./study/raw --output-dir ./study/results --fetch
 ```
 
-1. **Download.** The runner uses the input manifest to fetch six unspiked dialysate injections, 40 apple acquisitions, two authentic apple standard mixtures and the published apple marker table into `study/raw/`. For dialysate it retrieves just the six members needed from the Zenodo archive. A matching SHA-256 checksum lets the runner reuse a cached file. Omit `--fetch` to require a complete, verified local copy. [Input manifest](https://github.com/glasgowcompbio/vimms/blob/0787429/demo/untargeted/reference/hybrid_inputs.csv) · [Dialysate data](https://doi.org/10.5281/zenodo.17228661) · [Apple data](https://www.ebi.ac.uk/metabolights/MTBLS59) · [Published apple markers](https://github.com/cran/BioMark/blob/master/data/SpikePos.RData)
-2. **Prepare the donor peaks.** The runner calls XCMS centWave in the pinned Docker image for each of the six dialysate and ten apple control injections. It writes one CSV of peak boundaries and a processing log per donor to `study/results/bounds/`. ViMMS uses the boundaries to fit signals from each donor's original scans. [XCMS preparation script](https://github.com/glasgowcompbio/vimms/blob/0787429/demo/untargeted/reference/hybrid_xcms.R)
-3. **Run and score.** The runner creates the digital acquisitions, ranks features, scores the ten selected targets, checks replay on a held-out injection and processes the physical apple contrasts. Open `study/results/report/comparison.csv` for the counts or `study/results/report/slots.csv.gz` to inspect each selection. Each synthetic cohort also contains its design, sample sheet, panel and spike truth in `design.json`, `design_samples.csv`, `panel.csv` and `truth.csv.gz`. [Experiment runner](https://github.com/glasgowcompbio/vimms/blob/0787429/demo/untargeted/hybrid_study.py)
+1. **Download.** The runner uses the input manifest to fetch six unspiked dialysate injections, 40 apple acquisitions, two authentic apple standard mixtures and the published apple marker table into `study/raw/`. For dialysate it retrieves just the six members needed from the Zenodo archive. A matching SHA-256 checksum lets the runner reuse a cached file. Omit `--fetch` to require a complete, verified local copy. [Input manifest](https://github.com/glasgowcompbio/vimms/blob/30771a1a75dfc3798a20d4c1031e87077bc14aa3/demo/untargeted/reference/hybrid_inputs.csv) · [Dialysate data](https://doi.org/10.5281/zenodo.17228661) · [Apple data](https://www.ebi.ac.uk/metabolights/MTBLS59) · [Published apple markers](https://github.com/cran/BioMark/blob/master/data/SpikePos.RData)
+2. **Prepare the donor peaks.** The runner calls XCMS centWave in the pinned Docker image for each of the six dialysate and ten apple control injections. It writes one CSV of peak boundaries and a processing log per donor to `study/results/bounds/`. ViMMS uses the boundaries to fit signals from each donor's original scans. [XCMS preparation script](https://github.com/glasgowcompbio/vimms/blob/30771a1a75dfc3798a20d4c1031e87077bc14aa3/demo/untargeted/reference/hybrid_xcms.R)
+3. **Run and score.** The runner creates the digital acquisitions, ranks features, scores the ten selected targets, checks replay on a held-out injection and processes the physical apple contrasts. Open `study/results/report/comparison.csv` for the counts or `study/results/report/slots.csv.gz` to inspect each selection. Each synthetic cohort also contains its design, sample sheet, panel and spike truth in `design.json`, `design_samples.csv`, `panel.csv` and `truth.csv.gz`. [Experiment runner](https://github.com/glasgowcompbio/vimms/blob/30771a1a75dfc3798a20d4c1031e87077bc14aa3/demo/untargeted/hybrid_study.py)
 
 ### Detector settings
 

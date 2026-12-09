@@ -1,6 +1,6 @@
 import pandas as pd
 
-from demo.untargeted.shortlist import rank_features, score_slots
+from demo.untargeted.shortlist import assign_targets, rank_features
 
 
 def test_truth_is_joined_after_selecting_a_group_representative():
@@ -30,8 +30,11 @@ def test_truth_is_joined_after_selecting_a_group_representative():
             ambiguous=[False, False, True],
         )
     )
-    slots, scores = score_slots(ranking, truth, 5)
-    assert scores.set_index("method").distinct_changes.to_dict() == {
+    for sample in samples.sample_id:
+        features[f"mz__{sample}"] = features.mz
+        features[f"rt__{sample}"] = features.rt
+    slots = assign_targets(ranking, features, samples, truth, 5, restrict_to_injection=False)
+    assert slots[slots.changing].groupby("method").parent.nunique().to_dict() == {
         "individual": 2,
         "shape": 1,
         "abundance": 2,
@@ -39,6 +42,37 @@ def test_truth_is_joined_after_selecting_a_group_representative():
     shape = slots.loc[slots.method == "shape"]
     assert shape.feature_id.tolist() == ["F1", "F3"]
     assert pd.isna(shape.iloc[1].parent)
+
+
+def test_credit_uses_original_peak_coordinates_and_truth_from_the_detected_injection():
+    samples = pd.DataFrame({"sample_id": ["a", "b"]})
+    peaks = pd.DataFrame(
+        {
+            "feature_id": ["A", "B", "C", "D"],
+            "rt": [100.0] * 4,  # aligned feature medians are on a different clock
+            "a": [1, 1, 1, 1],
+            "b": [0, 1, 1, 0],
+            "rt__a": [10, 10, 30, 50],
+            "rt__b": [10, 20, 30, 50],
+            "mz__a": [100, 200, 300, 400],
+            "mz__b": [100, 200, 300, 400],
+        }
+    )
+    truth = pd.DataFrame(
+        {
+            "sample_id": ["a", "b", "a", "b", "a", "b", "b"],
+            "parent": ["P1", "P1", "P2", "P3", "P4", "P4", "P5"],
+            "rt": [10, 10, 10, 20, 40, 40, 50],
+            "mz": [100, 100, 200, 200, 300, 300, 400],
+            "ambiguous": [False, True, False, False, False, False, False],
+            "changing": True,
+        }
+    )
+    ranked = peaks[["feature_id"]]
+    assigned = assign_targets(ranked, peaks, samples, truth, 5)
+    pooled = assign_targets(ranked, peaks, samples, truth, 5, restrict_to_injection=False)
+    assert assigned.parent.fillna("").tolist() == ["P1", "", "", ""]
+    assert pooled.parent.fillna("").tolist() == ["", "", "", "P5"]
 
 
 def test_unassigned_camera_features_each_get_a_slot():

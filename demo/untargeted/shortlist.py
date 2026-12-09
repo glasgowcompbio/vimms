@@ -33,24 +33,33 @@ def rank_features(features, samples, budget=10):
     return pd.concat(slots, ignore_index=True)
 
 
-def score_slots(ranked, truth, ppm, seconds=4):
+def assign_targets(ranked, features, samples, truth, ppm, *, restrict_to_injection=True):
+    """Match positive detections on the acquisition clock, then assign each ranked feature once.
+
+    Credit requires at least one eligible ion match, one parent across all matches,
+    and no flagged interference. A detection with no candidate supplies no evidence.
+    """
+    peaks = features.set_index("feature_id").loc[ranked.feature_id.unique()]
+    parent = np.full(len(peaks), None, dtype=object)
+    ambiguous = np.zeros(len(peaks), dtype=bool)
+    for sample in samples.sample_id:
+        detected = peaks[sample].gt(0).to_numpy()
+        mz = peaks[f"mz__{sample}"].to_numpy(float)
+        rt = peaks[f"rt__{sample}"].to_numpy(float)
+        if np.any(detected & ~(np.isfinite(mz) & np.isfinite(rt))):
+            raise ValueError(f"Missing original XCMS coordinates for a detection in {sample}")
+        candidates = truth[truth.sample_id == sample] if restrict_to_injection else truth
+        for ion in candidates.itertuples():
+            match = detected & (abs(mz - ion.mz) <= mz * ppm * 1e-6) & (abs(rt - ion.rt) <= 4)
+            ambiguous[match] |= ion.ambiguous | (
+                pd.notna(parent[match]) & (parent[match] != ion.parent)
+            )
+            parent[match] = ion.parent
+    parent[ambiguous] = None
     selected = ranked.copy()
-    labels = []
-    for row in selected.itertuples():
-        near = truth.loc[
-            (abs(truth.mz - row.mz) <= row.mz * ppm * 1e-6) & (abs(truth.rt - row.rt) <= seconds)
-        ]
-        parents = near.parent.unique()
-        if len(parents) == 1 and not near.ambiguous.any():
-            labels.append(parents[0])
-        else:
-            labels.append(None)
-    selected["parent"] = labels
+    selected["parent"] = selected.feature_id.map(pd.Series(parent, index=peaks.index))
     selected["changing"] = selected.parent.isin(truth.loc[truth.changing, "parent"])
-    counted = selected.loc[selected.changing].groupby("method").parent.nunique()
-    scores = selected.groupby("method").size().rename("selected").to_frame()
-    scores["distinct_changes"] = counted.reindex(scores.index, fill_value=0)
-    return selected, scores.reset_index()
+    return selected
 
 
 def apple_evidence(markers, standards):

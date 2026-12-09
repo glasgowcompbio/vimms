@@ -19,7 +19,7 @@ from .hybrid_design import DESIGNS, fit_donor, panel, draw_spikes, private_truth
 from .hybrid_inputs import IMAGE, inputs, run_r, study_files
 from .hybrid_fidelity import fidelity
 from .hybrid_report import collect
-from .shortlist import apple_evidence, rank_features, score_slots
+from .shortlist import apple_evidence, assign_targets, rank_features
 
 
 def acquisitions(matrix, fit, spikes, resolution_ppm=5):
@@ -98,19 +98,20 @@ def cohort(design, sources, bounds, out):
     pd.concat(truth).to_csv(out / "truth.csv.gz", index=False)
 
 
-def analyse(directory, profile, alignment, step, data, ppm, truth):
+def score_digital_acquisition(directory, ppm, truth):
+    """Credit the same blind shortlist under injection-specific and pooled spike evidence."""
     samples = pd.read_csv(directory / "samples.csv")
-    target = directory / "features.csv"
-    run_r("analyse", directory / "samples.csv", target, profile, data, alignment, step)
-    selected = rank_features(pd.read_csv(target), samples)
-    slots, scores = score_slots(selected, truth, ppm)
-    slots.to_csv(directory / "slots.csv", index=False)
-    return scores
+    features = pd.read_csv(directory / "features.csv")
+    ranked = rank_features(features, samples)
+    selected = assign_targets(ranked, features, samples, truth, ppm)
+    pooled = assign_targets(ranked, features, samples, truth, ppm, restrict_to_injection=False)
+    selected.assign(pooled_parent=pooled.parent, pooled_changing=pooled.changing).to_csv(
+        directory / "slots.csv", index=False
+    )
 
 
 def analyse_cohort(out, design, data):
     truth = pd.read_csv(out / "truth.csv.gz")
-    scores = []
     for mode in ("measured", "reconstructed", "peaks_only"):
         directory = out / mode
         if design.alignment == "recorded":
@@ -134,12 +135,16 @@ def analyse_cohort(out, design, data):
                 )
             else:
                 (directory / "alignment_failure.txt").unlink(missing_ok=True)
-        scores.append(
-            analyse(
-                directory, design.matrix, design.alignment, design.step, data, design.ppm, truth
-            ).assign(matrix=mode)
+        run_r(
+            "analyse",
+            directory / "samples.csv",
+            directory / "features.csv",
+            design.matrix,
+            data,
+            design.alignment,
+            design.step,
         )
-    pd.concat(scores).to_csv(out / "scores.csv", index=False)
+        score_digital_acquisition(directory, design.ppm, truth)
 
 
 def apple(data, out):
@@ -202,12 +207,13 @@ def score_apple_contrast(directory, markers):
                 for isotope in (0, 1.003355, 2.00671)
             ]
             truth = truth[np.logical_or.reduce(gates)]
-        assigned, _ = score_slots(ranking, truth, 20)
-        hits = assigned[assigned.parent.notna()].groupby("method").slot.min().rename("first_rank")
-        supported_ranks.append(hits.reset_index().assign(evidence=evidence))
-        slots, scores = score_slots(ranking[ranking.slot <= 10], truth, 20)
-        slots.to_csv(directory / f"{evidence}_slots.csv", index=False)
-        scores.to_csv(directory / f"{evidence}_scores.csv", index=False)
+        assigned = assign_targets(
+            ranking, features, samples, truth, 20, restrict_to_injection=False
+        )
+        hits = assigned.loc[assigned.parent.notna()].groupby("method").slot.min()
+        first = hits.reindex(ranking.method.unique()).rename("first_rank").rename_axis("method")
+        supported_ranks.append(first.reset_index().assign(evidence=evidence))
+        assigned.loc[assigned.slot <= 10].to_csv(directory / f"{evidence}_slots.csv", index=False)
     pd.concat(supported_ranks).to_csv(directory / "standard_ranks.csv", index=False)
 
 

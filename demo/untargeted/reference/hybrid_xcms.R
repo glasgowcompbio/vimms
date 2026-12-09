@@ -23,6 +23,7 @@ if (action == "bounds") {
     samples <- read.csv(input, stringsAsFactors=FALSE)
     files <- ifelse(startsWith(samples$file, "/"), samples$file, file.path(dirname(input), samples$file))
     x <- pick(files)
+    original <- peaks(x)[, c("sample", "mz", "rt", "into"), drop=FALSE]
     sampclass(x) <- factor(samples$condition)
     if (args[5] == "obiwarp") {
         x <- tryCatch(retcor(x, method="obiwarp", profStep=as.numeric(args[6])),
@@ -35,7 +36,19 @@ if (action == "bounds") {
                minfrac=.4, minsamp=2)
     g <- groups(x)
     areas <- groupval(x, value="into", method="medret")
+    # groupval indexes the same selected peak for area, measured mass and original apex.
+    idx <- groupval(x, value="index", method="medret")
+    stopifnot(identical(original[, "mz"], peaks(x)[, "mz"]),
+              identical(original[, "sample"], peaks(x)[, "sample"]),
+              identical(original[, "into"], peaks(x)[, "into"]))
+    idx[is.na(idx) | idx <= 0] <- NA_integer_
+    peak_column <- function(field) matrix(original[, field][idx], nrow=nrow(g))
+    stopifnot(isTRUE(all.equal(unname(areas), peak_column("into"), check.attributes=FALSE)))
+    raw_rt <- peak_column("rt")
+    raw_mz <- peak_column("mz")
     colnames(areas) <- samples$sample_id
+    colnames(raw_rt) <- paste0("rt__", samples$sample_id)
+    colnames(raw_mz) <- paste0("mz__", samples$sample_id)
     a <- groupFWHM(xsAnnotate(x, polarity="positive", sample=NA), perfwhm=.6)
     shape <- getPeaklist(groupCorr(a, calcCiS=TRUE, calcCaS=FALSE, cor_eic_th=.75))
     abundance <- getPeaklist(groupCorr(a, calcCiS=FALSE, calcCaS=TRUE, cor_exp_th=.75))
@@ -44,6 +57,6 @@ if (action == "bounds") {
               max(abs(abundance$mz-g[,"mzmed"])) < 1e-6)
     write.csv(data.frame(feature_id=sprintf("F%05d",seq_len(nrow(g))),
         mz=g[,"mzmed"], rt=g[,"rtmed"], shape=shape$pcgroup, abundance=abundance$pcgroup,
-        areas, check.names=FALSE), out, row.names=FALSE)
+        areas, raw_rt, raw_mz, check.names=FALSE), out, row.names=FALSE)
 }
 print(sessionInfo())

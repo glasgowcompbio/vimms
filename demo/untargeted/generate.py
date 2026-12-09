@@ -6,41 +6,29 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
-import pymzml
 
 from vimms.Common import POSITIVE, get_adduct_terms
 from vimms.Controller import TopNController
 from vimms.Environment import Environment
 from vimms.MassSpec import IndependentMassSpectrometer
+from vimms.MeasuredMatrix import MeasuredMatrix
 from .panel import PANEL, benchmark_chemical
 
 
-def read_ms1(path):
-    """Return (seconds, centroid array) for every recorded MS1 scan."""
-    with pymzml.run.Reader(str(path)) as reader:
-        return [(s.scan_time_in_minutes() * 60, s.peaks("raw")) for s in reader if s.ms_level == 1]
-
-
-def ion_trace(scans, mz, start, end, ppm=0.001):
-    """Sum matching centroids per MS1 scan, retaining zeros inside the time window."""
-    times, intensities = [], []
-    for rt, peaks in scans:
-        if start <= rt <= end:
-            near = abs(peaks[:, 0] - mz) <= mz * ppm * 1e-6
-            times.append(rt)
-            intensities.append(peaks[near, 1].sum())
-    return np.asarray(times), np.asarray(intensities)
-
-
-def _observations(scans, sample, group, chemicals):
+def _observations(matrix, sample, group, chemicals):
     rows = []
     for (compound, _, _, ratio), chem in zip(PANEL, chemicals, strict=True):
         present = group == "control" or ratio > 0
+        span = slice(
+            matrix.times.searchsorted(chem.get_min_rt()),
+            matrix.times.searchsorted(chem.get_max_rt(), side="right"),
+        )
+        rt = matrix.times[span]
         for adduct, _ in chem.adducts[POSITIVE]:
             scale, shift = get_adduct_terms(adduct)
             for i, (mass, _, isotope) in enumerate(chem.get_isotopes_for_adduct(adduct)):
                 mz = mass * scale + shift
-                rt, intensity = ion_trace(scans, mz, chem.get_min_rt(), chem.get_max_rt())
+                intensity = matrix.ion_trace(mz, 0.001, span)
                 observed = present and intensity.any()
                 rows.append(
                     dict(
@@ -89,7 +77,8 @@ def _write(root, seed):
             instrument, controller, 0, 125, progress_bar=False, out_dir=inputs, out_file=filename
         ).run()
         samples.append((sample, filename, group, order))
-        observations.extend(_observations(read_ms1(inputs / filename), sample, group, chemicals))
+        matrix = MeasuredMatrix.read(inputs / filename)
+        observations.extend(_observations(matrix, sample, group, chemicals))
     pd.DataFrame(samples, columns=["sample_id", "file", "condition", "injection_order"]).to_csv(
         inputs / "samples.csv", index=False
     )

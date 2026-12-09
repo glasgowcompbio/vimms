@@ -25,7 +25,7 @@ def collect(output, designs):
         "xcms_script_sha256": digest(REFERENCE / "hybrid_xcms.R"),
     }
     (result / "processing.json").write_text(json.dumps(settings, indent=2) + "\n")
-    scores, slots, manifests = [], [], {}
+    slots, observations, manifests = [], [], {}
     samples, truth = [], []
     for design in designs:
         root = output / design.name
@@ -34,33 +34,36 @@ def collect(output, designs):
         manifests[design.name]["panel"] = pd.read_csv(root / "panel.csv").to_dict("records")
         samples.append(pd.read_csv(root / "design_samples.csv").assign(cohort=design.name))
         truth.append(pd.read_csv(root / "truth.csv.gz").assign(cohort=design.name))
-        scores.append(
-            pd.read_csv(root / "scores.csv").assign(cohort=design.name, evidence="simulation")
-        )
         for mode in ("measured", "reconstructed", "peaks_only"):
-            slots.append(
-                pd.read_csv(root / mode / "slots.csv").assign(
-                    cohort=design.name, matrix=mode, evidence="simulation"
+            directory = root / mode
+            selected = pd.read_csv(directory / "slots.csv")
+            slots.append(selected.assign(cohort=design.name, matrix=mode, evidence="simulation"))
+            features = pd.read_csv(directory / "features.csv")
+            observations.append(
+                features[features.feature_id.isin(selected.feature_id)].assign(
+                    cohort=design.name, matrix=mode
                 )
             )
     for group in (1, 2, 3):
         name = f"apple_real_{group}"
         for evidence in ("expanded", "intact"):
             meta = dict(cohort=name, matrix="instrument", evidence=evidence)
-            scores.append(pd.read_csv(output / name / f"{evidence}_scores.csv").assign(**meta))
             slots.append(pd.read_csv(output / name / f"{evidence}_slots.csv").assign(**meta))
     ranks = [
         pd.read_csv(output / f"apple_real_{g}" / "standard_ranks.csv").assign(contrast=g)
         for g in (1, 2, 3)
     ]
     pd.concat(ranks).to_csv(result / "apple_marker_ranks.csv", index=False)
-    scores = pd.concat(scores, ignore_index=True)
     slots = pd.concat(slots, ignore_index=True)
     keys = ["cohort", "matrix", "evidence", "method"]
-    credited = slots[slots.changing].groupby(keys).parent.nunique()
-    computed = credited.reindex(pd.MultiIndex.from_frame(scores[keys]), fill_value=0).to_numpy()
-    if not (scores.distinct_changes == computed).all():
-        raise ValueError("Shortlist counts differ from the selected slots")
+    grouped = slots.groupby(keys)
+    scores = grouped.size().rename("selected").to_frame()
+    for prefix in ("", "pooled_"):
+        matched = slots[slots[f"{prefix}changing"].eq(True)]
+        counts = matched.groupby(keys)[f"{prefix}parent"].nunique()
+        scores[f"{prefix}distinct_changes"] = counts.reindex(scores.index, fill_value=0)
+    scores = scores.reset_index()
+    scores.loc[scores.evidence != "simulation", "pooled_distinct_changes"] = pd.NA
     previous = pd.read_csv(REFERENCE / "earlier_shortlists.csv")
     counts = scores.merge(previous, on=keys, how="left", validate="one_to_one")
     counts["difference"] = counts.distinct_changes - counts.earlier_count
@@ -82,6 +85,7 @@ def collect(output, designs):
         )
     pd.DataFrame(alignment).to_csv(result / "alignment.csv", index=False)
     slots.to_csv(result / "slots.csv.gz", index=False)
+    pd.concat(observations).to_csv(result / "selected_peaks.csv.gz", index=False)
     pd.concat(samples, ignore_index=True).to_csv(result / "design_samples.csv", index=False)
     pd.concat(truth, ignore_index=True).to_csv(result / "spike_truth.csv.gz", index=False)
     (result / "designs.json").write_text(json.dumps(manifests, indent=2) + "\n")

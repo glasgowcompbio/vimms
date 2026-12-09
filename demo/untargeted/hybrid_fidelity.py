@@ -9,7 +9,6 @@ from vimms.Chemicals import ChemicalMixtureFromPeakTable
 from vimms.Environment import Environment
 from vimms.MeasuredMatrix import MeasuredMatrix
 from vimms.PeakFitting import half_widths
-from .hybrid_design import fit_donor
 
 
 def width(times, signal):
@@ -20,7 +19,7 @@ def width(times, signal):
 
 def fidelity(source, bounds, out, design):
     out.mkdir(parents=True, exist_ok=True)
-    matrix, table, smooth = fit_donor(source, bounds / f"{source.stem}.csv", design)
+    matrix, table, smooth = design.fit_donor(source, bounds / f"{source.stem}.csv")
     local = ChemicalMixtureFromPeakTable.from_xcms(
         table, matrix=matrix, ppm=design.ppm, shape="local"
     )

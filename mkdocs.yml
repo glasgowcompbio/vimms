@@ -69,11 +69,10 @@ nav:
   - Home: README.md
   - User Guide:
       - Simulation Overview: simulation_overview.md
-      - Replaying measured injections: hybrid_shortlist.md
       - Creating Chemicals: chemicals.md
       - Running Controllers: controllers.md
       - Evaluating Simulations: evaluation.md
-      - Untargeted Pipeline Benchmark: untargeted_benchmark.md
+      - Untargeted LC–MS pipelines: untargeted.md
       - Running on a Real Instrument: real_instrument.md
       - Adding Noise: noise.md
       - Chromatographic Models: chromatography.md

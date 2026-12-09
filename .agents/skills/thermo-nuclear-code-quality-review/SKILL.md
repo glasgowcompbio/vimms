@@ -190,3 +190,7 @@ Treat these as presumptive blockers unless the author can justify them clearly:
 - the PR duplicates an existing helper or puts logic in the wrong layer when there is a clear canonical home
 
 If those conditions are not met, leave explicit, actionable feedback and push for a cleaner decomposition.
+
+## Source
+
+Copied from Cursor Team Kit at commit `ab87fbc2134ca71833bfb23e44ac4cb398960053`. The accompanying MIT license applies to this skill. [Upstream source](https://github.com/cursor/plugins/tree/ab87fbc2134ca71833bfb23e44ac4cb398960053/cursor-team-kit/skills/thermo-nuclear-code-quality-review)

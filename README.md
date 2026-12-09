@@ -11,10 +11,10 @@ To solve this, we introduce the **V**irtual **M**etabolomics **M**ass **S**pectr
 Eager to start using ViMMS? Take advantage of these resources:
 
 - [Installation guide](pages/installation.md).
-- Compare how many distinct changing compounds are represented among ten MS/MS targets when XCMS features are ranked individually or grouped with CAMERA. [Study results](docs/hybrid_shortlist.md#results-from-the-recreated-study) · [Reproduce the study from public data](docs/hybrid_shortlist.md#run-from-raw-data)
+- Compare how many distinct changing compounds are represented among ten MS/MS targets when XCMS features are ranked individually or grouped with CAMERA. [Study results](demo/untargeted/hybrid_shortlist.ipynb) · [Reproduce the study from public data](docs/untargeted.md#run-from-raw-data)
 - Visit our project documentation page: [![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://glasgowcompbio.github.io/vimms/)
 - Our [Demo folder](https://github.com/glasgowcompbio/vimms/tree/main/demo) contains notebooks that demonstrate how to use the framework in a simulated environment.
-- [Test an untargeted pipeline](docs/untargeted_benchmark.md) with a six-injection fixture and a worked XCMS/CAMERA notebook.
+- [Test an untargeted pipeline](docs/untargeted.md#six-injection-benchmark) with a six-injection fixture and a worked XCMS/CAMERA notebook.
 - For specific examples that accompany our publications, see the [Example folder](https://github.com/glasgowcompbio/vimms/tree/main/examples).
 - You can also find this [quick guide on how to get started using ViMMS](https://github.com/glasgowcompbio/vimms/blob/main/demo/guide_to_vimms/guide_to_vimms.ipynb).
 - For instructions on publishing a release to PyPI, see the [Release guide](docs/release.md).

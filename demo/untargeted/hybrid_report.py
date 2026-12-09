@@ -1,4 +1,4 @@
-"""Collect the compact notebook inputs and compare against the reported aggregate counts."""
+"""Collect target assignments, shortlist counts and replay measurements for the study notebook."""
 
 import hashlib
 import json
@@ -64,10 +64,7 @@ def collect(output, designs):
         scores[f"{prefix}distinct_changes"] = counts.reindex(scores.index, fill_value=0)
     scores = scores.reset_index()
     scores.loc[scores.evidence != "simulation", "pooled_distinct_changes"] = pd.NA
-    previous = pd.read_csv(REFERENCE / "earlier_shortlists.csv")
-    counts = scores.merge(previous, on=keys, how="left", validate="one_to_one")
-    counts["difference"] = counts.distinct_changes - counts.earlier_count
-    counts.to_csv(result / "comparison.csv", index=False)
+    scores.to_csv(result / "comparison.csv", index=False)
     window = output / "dialysate_window" / "measured"
     pd.read_csv(window / "features.csv").to_csv(result / "example_features.csv.gz", index=False)
     alignment = []

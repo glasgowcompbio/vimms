@@ -94,7 +94,7 @@ def test_unassigned_camera_features_each_get_a_slot():
 
 
 def test_truth_uses_both_acquired_apices_and_respects_scan_windows():
-    from demo.untargeted.hybrid_design import private_truth
+    from demo.untargeted.hybrid_study import private_truth
     from vimms.Chemicals import UnknownChemical
     from vimms.Chromatograms import SplitGaussianChromatogram
     from vimms.Common import POSITIVE

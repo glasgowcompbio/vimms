@@ -19,7 +19,7 @@ poetry run jupyter lab demo/untargeted/benchmark.ipynb
 Run from the repository root with the ViMMS Python environment active.
 
 ```sh
-python -m demo.untargeted.generate experiment --seed 42
+python -m demo.untargeted.benchmark generate experiment --seed 42
 ```
 
 Choose a new output directory. Give your pipeline only `experiment/inputs/`. It contains six centroided positive-mode mzML acquisitions with MS1 and Top-1 DDA MS2 scans, and `samples.csv` with sample ID, relative filename, condition and injection order. There are three cases and three controls. Seed 42 reproduces the shipped example. A different seed changes sample order, retention times and abundances and requires a new pipeline export.
@@ -42,7 +42,7 @@ Export one row per detected feature per injection. The shipped example is `demo/
 Omit undetected observations and imputed or gap-filled values for this detection benchmark. Within a sample each feature ID must be unique. Use the sample-specific acquisition time even if your pipeline also calculates a corrected alignment time.
 
 ```sh
-python -m demo.untargeted.score experiment/truth demo/untargeted/reference/features.csv report
+python -m demo.untargeted.benchmark score experiment/truth demo/untargeted/reference/features.csv report
 ```
 
 To evaluate your own pipeline, substitute the path to its CSV for `demo/untargeted/reference/features.csv`. By default the scorer allows 10 ppm mass error and 3 seconds of retention-time error. Set `--ppm` and `--rt-seconds` to change these tolerances.

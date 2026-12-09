@@ -1,12 +1,16 @@
 """Reproduce the paired measured, reconstructed and peaks-only MS1 shortlist experiment."""
 
 import argparse
+import csv
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 from pathlib import Path
 import pickle
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from urllib.request import Request, urlopen
+import zlib
 
 from loguru import logger
 import numpy as np
@@ -17,11 +21,93 @@ from vimms.Chromatograms import SplitGaussianChromatogram
 from vimms.Common import POSITIVE, get_adduct_terms
 from vimms.Environment import Environment
 from vimms.MeasuredMatrix import MeasuredMatrix
-from .panel import PANEL, benchmark_chemical
-from .hybrid_inputs import IMAGE, inputs, run_r, study_files
-from .hybrid_fidelity import fidelity
-from .hybrid_report import collect
-from .shortlist import apple_evidence, assign_targets, rank_features
+from vimms.PeakFitting import half_widths
+from .benchmark import PANEL, benchmark_chemical
+from .shortlist import apple_evidence, collect, score_apple_contrast, score_digital_acquisition
+
+REFERENCE = Path(__file__).resolve().parent / "reference"
+IMAGE = (
+    "quay.io/biocontainers/bioconductor-camera@sha256:"
+    "5c7178776233646d8f45895f0c31f13d3046deaa7c7bdc61fd5aa71e0ed968e2"
+)
+
+
+def study_files(directory, pattern):
+    """Select only acquisitions named in the checked reference manifest."""
+    with (REFERENCE / "hybrid_inputs.csv").open() as stream:
+        paths = [directory / row["file"] for row in csv.DictReader(stream)]
+    return sorted(p for p in paths if p.match(pattern))
+
+
+def inputs(directory, fetch=False):
+    directory.mkdir(parents=True, exist_ok=True)
+    with (REFERENCE / "hybrid_inputs.csv").open() as stream:
+        for row in csv.DictReader(stream):
+            path = directory / row["file"]
+            if path.exists():
+                with path.open("rb") as f:
+                    if hashlib.file_digest(f, "sha256").hexdigest() == row["sha256"]:
+                        continue
+                if not fetch:
+                    raise ValueError(f"Input checksum differs for {path}")
+            if not fetch:
+                raise FileNotFoundError(
+                    f"Missing {path}. Use --fetch to retrieve the reference inputs."
+                )
+            url = row["url"]
+            headers = {}
+            if row["offset"]:
+                start = int(row["offset"])
+                end = start + int(row["compressed_size"]) - 1
+                url += f"?range={start}-{end}"
+                headers["Range"] = f"bytes={start}-{end}"
+            with urlopen(Request(url, headers=headers), timeout=180) as response:
+                if headers and response.status != 206:
+                    raise ValueError("Archive server did not return the requested member range")
+                data = response.read()
+            if headers:
+                data = zlib.decompress(data, -15)
+            if hashlib.sha256(data).hexdigest() != row["sha256"]:
+                raise ValueError(f"Downloaded checksum differs for {path}")
+            with NamedTemporaryFile(dir=directory, delete=False) as tmp:
+                tmp.write(data)
+            Path(tmp.name).replace(path)
+
+
+def run_r(action, source, output, profile, data_dir, *settings):
+    """Mount inputs read-only; expose only the study output directory for writes."""
+    source, output, data_dir = (p.resolve() for p in (source, output, data_dir))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        script = Path(tmp) / "hybrid_xcms.R"
+        script.write_bytes((REFERENCE / script.name).read_bytes())
+        staged = Path(tmp) / output.name
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "-e",
+            "OPENBLAS_NUM_THREADS=1",
+            "-v",
+            f"{script}:/study.R:ro",
+            "-v",
+            f"{data_dir}:{data_dir}:ro",
+            "-v",
+            f"{output.parent}:{output.parent}",
+            IMAGE,
+            "Rscript",
+            "/study.R",
+            action,
+            str(source),
+            str(staged),
+            profile,
+            *settings,
+        ]
+        with output.with_suffix(".log").open("w") as log:
+            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
+        staged.replace(output)
 
 
 @dataclass(frozen=True)
@@ -232,18 +318,6 @@ def cohort(design, sources, bounds, out):
     pd.concat(truth).to_csv(out / "truth.csv.gz", index=False)
 
 
-def score_digital_acquisition(directory, ppm, truth):
-    """Credit the same blind shortlist under injection-specific and pooled spike evidence."""
-    samples = pd.read_csv(directory / "samples.csv")
-    features = pd.read_csv(directory / "features.csv")
-    ranked = rank_features(features, samples)
-    selected = assign_targets(ranked, features, samples, truth, ppm)
-    pooled = assign_targets(ranked, features, samples, truth, ppm, restrict_to_injection=False)
-    selected.assign(pooled_parent=pooled.parent, pooled_changing=pooled.changing).to_csv(
-        directory / "slots.csv", index=False
-    )
-
-
 def analyse_cohort(out, design, data):
     truth = pd.read_csv(out / "truth.csv.gz")
     for mode in ("measured", "reconstructed", "peaks_only"):
@@ -313,42 +387,91 @@ def apple(data, out):
         score_apple_contrast(directory, markers)
 
 
-def score_apple_contrast(directory, markers):
-    """Score each real contrast once with strict and expanded standard-ion evidence."""
-    # Monoisotopic protonated masses; cyanidin galactoside is intrinsically charged.
-    intact = {
-        "res": 229.0859,
-        "querc": 303.0499,
-        "cat": 291.0863,
-        "epicat": 291.0863,
-        "cy3gal": 449.1078,
-        "phlorid": 437.1442,
-        "querc3rham": 449.1078,
-        "querc3gal": 465.1028,
-        "querc3glc": 465.1028,
+def width(times, signal):
+    baseline = np.interp(times, times[[0, -1]], signal[[0, -1]])
+    widths = half_widths(times, np.maximum(signal - baseline, 0))
+    return np.nan if widths is None else sum(widths)
+
+
+def fidelity(source, bounds, out, design):
+    out.mkdir(parents=True, exist_ok=True)
+    matrix, table, smooth = design.fit_donor(source, bounds / f"{source.stem}.csv")
+    local = ChemicalMixtureFromPeakTable.from_xcms(
+        table, matrix=matrix, ppm=design.ppm, shape="local"
+    )
+    pd.testing.assert_series_equal(local.provenance.status, smooth.provenance.status)
+    reference = out / "measured.mzML"
+    Environment.from_measured_matrix(matrix, output=reference).run()
+    replay = MeasuredMatrix.read(reference)
+    np.testing.assert_allclose(replay.times, matrix.times, atol=1e-9, rtol=0)
+    np.testing.assert_array_equal(replay.windows, matrix.windows)
+    for (a, b), (c, d) in zip(matrix.spectra, replay.spectra, strict=True):
+        np.testing.assert_allclose(a, c, rtol=1e-9)
+        np.testing.assert_allclose(b, d, rtol=1e-7)
+    checks = {
+        "source": source.name,
+        "scans": len(matrix.times),
+        "centroids": sum(len(m) for m, _ in matrix.spectra),
+        "checked_times_windows_centroids": True,
+        "xcms_observations": len(table),
+        "fit_status_counts": smooth.provenance.status.value_counts().to_dict(),
     }
-    samples = pd.read_csv(directory / "samples.csv")
-    features = pd.read_csv(directory / "features.csv")
-    ranking = rank_features(features, samples, budget=len(features))
-    supported_ranks = []
-    for evidence in ["expanded", "intact"]:
-        truth = markers.loc[markers.supported].assign(changing=True, ambiguous=False)
-        if evidence == "intact":
-            mass = truth.parent.map(intact)
-            gates = [
-                abs(truth.mz - (mass + adduct + isotope)) <= truth.mz * 20e-6
-                for adduct in (0, 21.98194, 37.95588)
-                for isotope in (0, 1.003355, 2.00671)
-            ]
-            truth = truth[np.logical_or.reduce(gates)]
-        assigned = assign_targets(
-            ranking, features, samples, truth, 20, restrict_to_injection=False
+    measured_tic = np.array([y.sum(dtype=float) for _, y in matrix.spectra])
+    props = smooth.provenance.query("status=='fitted'")
+    feature_id = props.loc[
+        (props.relative_rmse - props.relative_rmse.median()).abs().idxmin(), "feature_id"
+    ]
+    pick = table.set_index("feature_id").loc[feature_id]
+    df = pd.DataFrame(
+        {
+            "rt": matrix.times,
+            "measured": replay.ion_trace(pick.mz, design.ppm),
+            "residual": smooth.residual.ion_trace(pick.mz, design.ppm),
+            "feature_id": feature_id,
+            "mz": pick.mz,
+            "rtmin": pick.rtmin,
+            "rtmax": pick.rtmax,
+        }
+    )
+    regions = table.merge(props[["feature_id", "chemical_index"]], on="feature_id")
+    for shape, fit in [("local", local), ("split_gaussian", smooth)]:
+        path = out / f"{shape}.mzML"
+        Environment.from_measured_matrix(fit.reconstructed_injection(), output=path).run()
+        recon = MeasuredMatrix.read(path)
+        reconstructed_tic = np.array([y.sum(dtype=float) for _, y in recon.spectra])
+        checks[f"{shape}_relative_tic_error"] = (
+            abs(measured_tic - reconstructed_tic).sum() / measured_tic.sum()
         )
-        hits = assigned.loc[assigned.parent.notna()].groupby("method").slot.min()
-        first = hits.reindex(ranking.method.unique()).rename("first_rank").rename_axis("method")
-        supported_ranks.append(first.reset_index().assign(evidence=evidence))
-        assigned.loc[assigned.slot <= 10].to_csv(directory / f"{evidence}_slots.csv", index=False)
-    pd.concat(supported_ranks).to_csv(directory / "standard_ranks.csv", index=False)
+        df[shape] = recon.ion_trace(pick.mz, design.ppm)
+        records = []
+        for r in regions.itertuples():
+            lo, hi = matrix.times.searchsorted(r.rtmin), matrix.times.searchsorted(
+                r.rtmax, "right"
+            )
+            times = matrix.times[lo:hi]
+            if len(times) < 2:
+                continue
+            scans = slice(lo, hi)
+            measured = matrix.ion_trace(r.mz, design.ppm, scans)
+            recreated = recon.ion_trace(r.mz, design.ppm, scans)
+            area = np.trapezoid(measured, times)
+            if area > 0:
+                records.append(
+                    dict(
+                        feature_id=r.feature_id,
+                        model=shape,
+                        area_ratio=np.trapezoid(recreated, times) / area,
+                        height_ratio=recreated.max() / measured.max(),
+                        width_ratio=width(times, recreated) / width(times, measured),
+                        apex_shift_seconds=times[recreated.argmax()] - times[measured.argmax()],
+                        normalized_rmse=np.sqrt(np.mean((recreated - measured) ** 2))
+                        / measured.max(),
+                    )
+                )
+        pd.DataFrame(records).to_csv(out / f"{shape}_fidelity.csv.gz", index=False)
+    (out / "scan_checks.json").write_text(json.dumps(checks, indent=2) + "\n")
+    df.to_csv(out / "chromatogram.csv.gz", index=False)
+    smooth.provenance.to_csv(out / "assignments.csv.gz", index=False)
 
 
 def run(data, out, fetch=False):
@@ -369,7 +492,7 @@ def run(data, out, fetch=False):
         cohort(design, sources[design.matrix], bounds, directory)
         analyse_cohort(directory, design, data)
     apple(data, out)
-    collect(out, DESIGNS)
+    collect(out, DESIGNS, REFERENCE)
 
 
 def main():

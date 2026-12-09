@@ -127,7 +127,7 @@ def test_r_export_is_published_only_after_success(monkeypatch, tmp_path):
     import subprocess
     from pathlib import Path
     import pytest
-    from demo.untargeted.hybrid_inputs import run_r
+    from demo.untargeted.hybrid_study import run_r
 
     output = tmp_path / "features.csv"
     output.write_text("previous table")

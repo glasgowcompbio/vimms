@@ -5,8 +5,7 @@ import pandas as pd
 import pymzml
 import pytest
 
-from demo.untargeted.generate import generate
-from demo.untargeted.score import evaluate, score
+from demo.untargeted.benchmark import evaluate, generate, score
 
 
 @pytest.fixture(scope="module")

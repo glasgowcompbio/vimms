@@ -42,10 +42,12 @@ numba-stats = "^1.10.1"
 optuna = "^4.3.0"
 ms-deisotope = { version = "^0.0.60", optional = true }
 pyopenms = { version = "^3.1.0", optional = true }
+pyteomics = { version = "^4.7.5", optional = true }
 
 [tool.poetry.extras]
 ms-deisotope = ["ms-deisotope"]
 openms = ["pyopenms"]
+mzxml = ["pyteomics"]
 
 [tool.poetry.group.dev.dependencies]
 jupyterlab = "^4.4.3"

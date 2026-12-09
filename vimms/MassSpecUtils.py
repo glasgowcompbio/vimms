@@ -1,3 +1,7 @@
+from itertools import groupby
+
+from scipy import stats
+
 import numpy as np
 from numba import njit, float64, int32, types
 from numba_stats import norm
@@ -120,6 +124,8 @@ def get_relative_value(
 ) -> float64:
     if not rt_match(min_rt, max_rt, query_rt):
         return None
+    if query_rt == rts[-1]:
+        return values[-1]
     which_above = bisect_right(rts, query_rt)
     which_below = which_above - 1
     value_below = values[which_below]
@@ -137,6 +143,10 @@ def get_relative_mz_intensity_values(
     with_intensity: bool,
 ) -> float64:
 
+    if query_rt <= rt_arr[0]:
+        return mz_arr[0], intensity_arr[0] if with_intensity else np.nan
+    if query_rt >= rt_arr[-1]:
+        return mz_arr[-1], intensity_arr[-1] if with_intensity else np.nan
     which_above = bisect_left(rt_arr, query_rt)
     which_below = which_above - 1
     rt_below = rt_arr[which_below]
@@ -193,7 +203,31 @@ def generate_chem_ms1_peaks_for_ms2(chems, scan_time, cdc):
     return generate_chem_ms1_peaks(chems, scan_time, cdc, False)
 
 
+def _shape_key(chemical):
+    chrom = chemical.chromatogram
+    if chrom.get_chrom_type() == CHROM_TYPE_FUNCTIONAL:
+        return (
+            chrom.get_chrom_type(),
+            chrom.distribution_name,
+            chrom.cutoff,
+            tuple(chrom.parameters),
+        )
+    return (chrom.get_chrom_type(),)
+
+
 def generate_chem_ms1_peaks(chems, scan_time, cdc, with_intensity):
+    batches = [
+        _generate_batch(list(group), scan_time, cdc, with_intensity)
+        for _, group in groupby(chems, key=_shape_key)
+    ]
+    if not batches:
+        return _generate_batch([], scan_time, cdc, with_intensity)
+    if len(batches) == 1:
+        return batches[0]
+    return tuple(np.concatenate(column) for column in zip(*batches))
+
+
+def _generate_batch(chems, scan_time, cdc, with_intensity):
     (
         all_chems,
         all_data,
@@ -212,30 +246,33 @@ def generate_chem_ms1_peaks(chems, scan_time, cdc, with_intensity):
     assert len(all_chems) == len(all_chrom_intensity_arr)
 
     row_count = len(all_chems)
-    peaks = np.empty(row_count)
-    which_isotopes = np.empty(row_count)
-    which_adducts = np.empty(row_count)
-
-    if row_count > 0:
-        data = all_data[:, ISOTOPE_MZ_IDX: CHROM_MZ_IDX + 1]
-        peaks = calculate_chem_ms1_peaks(
-            data,
-            all_chrom_mz_arr,
-            all_chrom_rt_arr,
-            all_chrom_intensity_arr,
-            chrom_shape_cutoff,
-            chrom_shape_parameters,
-            chrom_type,
-            distribution_name,
-            scan_time,
-            with_intensity,
+    if not row_count:
+        return (
+            np.empty(0, dtype=object),
+            np.empty(0, dtype=int),
+            np.empty(0, dtype=int),
+            np.empty((0, 5)),
         )
 
-        which_isotopes = all_data[:, WHICH_ISOTOPES_IDX].astype(int)
-        which_adducts = all_data[:, WHICH_ADDUCTS_IDX].astype(int)
+    data = all_data[:, ISOTOPE_MZ_IDX: CHROM_MZ_IDX + 1]
+    peaks = calculate_chem_ms1_peaks(
+        data,
+        all_chrom_mz_arr,
+        all_chrom_rt_arr,
+        all_chrom_intensity_arr,
+        chrom_shape_cutoff,
+        chrom_shape_parameters,
+        chrom_type,
+        distribution_name,
+        scan_time,
+        with_intensity,
+    )
+
+    which_isotopes = all_data[:, WHICH_ISOTOPES_IDX].astype(int)
+    which_adducts = all_data[:, WHICH_ADDUCTS_IDX].astype(int)
 
     assert row_count == len(peaks)
-    return np.array(all_chems), which_isotopes, which_adducts, peaks
+    return np.asarray(all_chems, dtype=object), which_isotopes, which_adducts, peaks
 
 
 class ChemDataCollector:
@@ -408,8 +445,10 @@ def calculate_chem_ms1_peaks(
             )
 
         else:
-            # TODO: add support for gamma, uniform
-            raise NotImplementedError()
+            distribution = getattr(stats, distribution_name)(*chrom_shape_parameters)
+            rel_mzs = data[:, CHROM_MZ_IDX]
+            offsets = query_rts + distribution.ppf(chrom_shape_cutoff / 2)
+            rel_ints = distribution.pdf(offsets) / (1 - chrom_shape_cutoff)
 
     # vectorised m/z and intensity calculation
     peaks = get_scan_mzs_intensities(data, rel_mzs, rel_ints, row_count, with_intensity)

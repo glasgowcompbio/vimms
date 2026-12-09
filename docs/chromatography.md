@@ -30,4 +30,16 @@ Drift can help emulate column ageing or temperature effects between samples.
 
 Chemicals generated from mzML files use `EmpiricalChromatogram` objects that reproduce observed intensities. You can also define functional chromatograms via distributions such as Gaussian or Gamma by creating `FunctionalChromatogram` instances.
 
+## Asymmetric peaks
+
+Use `SplitGaussianChromatogramSampler` as the chromatogram sampler of a `ChemicalMixtureCreator` when a peak should rise and fall at different rates. Its two parameters are the times in seconds from half height to the apex and from the apex back to half height. This example gives the peak a longer tail.
+
+```python
+from vimms.ChemicalSamplers import SplitGaussianChromatogramSampler
+
+chromatogram_sampler = SplitGaussianChromatogramSampler(left_hwhm=2, right_hwhm=5)
+```
+
+For an XCMS peak with a corresponding raw injection, ViMMS can estimate both half-widths from the observed ion trace. [Importing picked peaks](chemicals.md#generating-chemicals-from-picked-lcms-peaks)
+
 See [`vimms.Column`](api/column.md) and [`vimms.Chromatograms`](api/chemicals.md) for complete details.

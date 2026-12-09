@@ -3624,7 +3624,7 @@ description = "A framework for proteomics data analysis."
 optional = true
 python-versions = "*"
 groups = ["main"]
-markers = "extra == \"ms-deisotope\""
+markers = "extra == \"ms-deisotope\" or extra == \"mzxml\""
 files = [
     {file = "pyteomics-4.7.5-py2.py3-none-any.whl", hash = "sha256:9b8008ad8d8bbbc6856c4e804bc88e018df44809cd9a86900862b311e760862d"},
     {file = "pyteomics-4.7.5-py3-none-any.whl", hash = "sha256:5155e1d2581845926e49b0abd0be8cfd6ea45ffd3511958b805347037c5934c8"},
@@ -5026,9 +5026,10 @@ dev = ["black (>=19.3b0) ; python_version >= \"3.6\"", "pytest (>=4.6.2)"]
 
 [extras]
 ms-deisotope = ["ms-deisotope"]
+mzxml = ["pyteomics"]
 openms = ["pyopenms"]
 
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.13"
-content-hash = "7b048dcf36bdc7885a13b265d42450e9ad63ba2fab593f6a688784f3da3b7e28"
+content-hash = "98026ef6a7596ce321ef40c7de4b9d3c50168d2180a69567d04aa73832dcdaf0"

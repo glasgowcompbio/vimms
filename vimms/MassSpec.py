@@ -102,7 +102,7 @@ class Scan:
         self.scan_id = scan_id
 
         # ensure that mzs and intensites are sorted by their mz values
-        p = mzs.argsort()
+        p = mzs.argsort(kind="stable")
         self.mzs = mzs[p]
         self.intensities = intensities[p]
 
@@ -320,6 +320,9 @@ class IndependentMassSpectrometer:
     independent of each other i.e. there's no ion supression effect.
     """
 
+    # Older serialized instruments have ordinary simulated scan timing.
+    measured_matrix = None
+
     MS_SCAN_ARRIVED = "MsScanArrived"
     ACQUISITION_STREAM_OPENING = "AcquisitionStreamOpening"
     ACQUISITION_STREAM_CLOSED = "AcquisitionStreamClosing"
@@ -337,6 +340,8 @@ class IndependentMassSpectrometer:
         scan_duration=DEFAULT_SCAN_TIME_DICT,
         task_manager=None,
         skip_ms2_spectra_generation=False,
+        measured_matrix=None,
+        resolution_ppm=5,
     ):
         """
         Creates a mass spec object.
@@ -356,6 +361,8 @@ class IndependentMassSpectrometer:
             isolation_transition_window_params: parameters for isolation
             scan_duration: a dictionary of scan time for each MS level, or
                            an instance of [vimms.ChemicalSamplers.ScanTimeSampler][].
+            measured_matrix: optional centroid MS1 acquisition supplying the scan schedule.
+            resolution_ppm: mass tolerance for mixing simulated and measured ions.
             task_manager: an instance of [vimms.MassSpec.TaskManager] to manage tasks, or None.
         """
 
@@ -403,6 +410,12 @@ class IndependentMassSpectrometer:
 
         self.scan_duration_dict = scan_duration
         self.skip_ms2_spectra_generation = skip_ms2_spectra_generation
+        if measured_matrix is not None and measured_matrix.polarity != ionisation_mode:
+            raise ValueError("Instrument polarity differs from the recorded MS1 acquisition")
+        self.measured_matrix = measured_matrix
+        if not np.isfinite(resolution_ppm) or resolution_ppm < 0:
+            raise ValueError("resolution_ppm must be finite and nonnegative")
+        self.resolution_ppm = resolution_ppm
 
     ###########################################################################
     # Public methods
@@ -422,6 +435,11 @@ class IndependentMassSpectrometer:
         Returns: a newly generated scan
 
         """
+        if self.measured_matrix is not None and self.idx - INITIAL_SCAN_ID >= len(
+            self.measured_matrix.times
+        ):
+            return None
+
         # if no params passed in, then try to get one from the queue
         if params is None:
             # Get the next set of params from the outgoing tasks.
@@ -601,6 +619,12 @@ class IndependentMassSpectrometer:
         """
         self.idx += 1
 
+        if self.measured_matrix is not None:
+            index = self.idx - INITIAL_SCAN_ID
+            times = self.measured_matrix.times
+            self.time = times[index] if index < len(times) else self.measured_matrix.end_time
+            return self.time - current_rt
+
         # sample scan duration from dictionary
         if isinstance(self.scan_duration_dict, dict):
             val = self.scan_duration_dict[current_level]
@@ -643,6 +667,10 @@ class IndependentMassSpectrometer:
         max_measurement_mz = params.get(ScanParameters.LAST_MASS)
         ms1_source_collision_energy = params.get(ScanParameters.SOURCE_CID_ENERGY)
         ms_level = params.get(ScanParameters.MS_LEVEL)
+
+        if self.measured_matrix is not None:
+            index = self.idx - INITIAL_SCAN_ID
+            self.measured_matrix.validate_scan(index, scan_time, params)
 
         # compute isolation window, depending on whether it's MS1 or MS2 scan
         isolation_windows = self._get_isolation_windows(
@@ -691,6 +719,11 @@ class IndependentMassSpectrometer:
             )
             scan_mzs = np.concatenate([scan_mzs, spike_mzs])
             scan_intensities = np.concatenate([scan_intensities, spike_intensities])
+
+        if self.measured_matrix is not None:
+            scan_mzs, scan_intensities = self.measured_matrix.mix(
+                index, scan_mzs, scan_intensities, self.resolution_ppm
+            )
 
         # for compatibility with old codes
         frag_events = None if len(frag_events) == 0 else frag_events

@@ -1,13 +1,11 @@
-"""
-Provides implementation of Chemicals objects that are used as input
-to the simulation.
-"""
+"""Chemical models, mixtures and generators used by the simulator."""
 
 import copy
 import itertools
 import pickle
 from abc import ABCMeta, abstractmethod
 from collections import deque
+from pathlib import Path
 
 import numpy as np
 from loguru import logger
@@ -17,7 +15,7 @@ from vimms.ChemicalSamplers import (
     GaussianChromatogramSampler,
     UniformMS2Sampler,
 )
-from vimms.Chromatograms import EmpiricalChromatogram
+from vimms.Chromatograms import EmpiricalChromatogram, SplitGaussianChromatogram  # noqa: F401
 from vimms.Common import (
     Formula,
     DummyFormula,
@@ -36,6 +34,8 @@ from vimms.Common import (
 )
 from vimms.IsotopeDistribution import get_isotope_peaks
 from vimms.Noise import GaussianPeakNoise
+from vimms.MeasuredMatrix import MeasuredMatrix, RecordedInjection
+from vimms.PeakFitting import fit_xcms_table
 from vimms.Roi import make_roi, RoiBuilderParams
 
 
@@ -333,6 +333,19 @@ class UnknownChemical(Chemical):
         self.adducts = {POSITIVE: [("M+H", 1)], NEGATIVE: [("M-H", 1)]}
         self.mass = mz
 
+    @classmethod
+    def from_observed_ion(cls, mz, rt, height, chromatogram, polarity):
+        """Convert a singly charged observed m/z to the mass used by ViMMS."""
+        shifts = {POSITIVE: PROTON_MASS, NEGATIVE: -PROTON_MASS}
+        return cls(mz - shifts[polarity], rt, height, chromatogram)
+
+    def sample_fragments(self, sampler):
+        masses, intensities, proportion = sampler.sample(self)
+        self.children = sorted(
+            (MSN(m, 2, y, proportion, None, self) for m, y in zip(masses, intensities)),
+            key=lambda child: child.isotopes[0],
+        )
+
     def __repr__(self):
         return "UnknownChemical mz=%.4f rt=%.2f max_intensity=%.2f" % (
             self.isotopes[0][0],
@@ -520,7 +533,7 @@ class FastMemoryChems(MemoryChems):
         )
 
     def next_chems(self, rt):
-        idx = np.where((self.chrom_min_rts < rt) & (rt < self.chrom_max_rts))[0]
+        idx = np.where((self.chrom_min_rts <= rt) & (rt <= self.chrom_max_rts))[0]
         return self.local_chems[idx]
 
 
@@ -863,24 +876,10 @@ class ChemicalMixtureFromMZML:
         """
         self.mzml_file_name = mzml_file_name
         self.ms2_sampler = ms2_sampler
-        self.roi_params = roi_params
-
-        if roi_params is None:
-            self.roi_params = RoiBuilderParams()
-
-        self.good_rois = self._extract_rois()
+        self.roi_params = RoiBuilderParams() if roi_params is None else roi_params
+        self.good_rois = make_roi(str(mzml_file_name), self.roi_params)
+        logger.debug("Extracted {} good ROIs from {}", len(self.good_rois), mzml_file_name)
         assert len(self.good_rois) > 0
-
-    def _extract_rois(self):
-        """
-        Extract good ROIs from the mzML file.
-        Good ROI are ROIs that have been filtered according to certain criteria.
-
-        Returns: the list of good ROI objects
-        """
-        good = make_roi(str(self.mzml_file_name), self.roi_params)
-        logger.debug("Extracted {} good ROIs from {}".format(len(good), self.mzml_file_name))
-        return good
 
     def sample(self, n_chemicals, ms_levels, source_polarity=POSITIVE):
         """
@@ -904,39 +903,74 @@ class ChemicalMixtureFromMZML:
         for roi_idx in rois_to_use:
             r = self.good_rois[roi_idx]
             mz = r.mean_mz
-            if source_polarity == POSITIVE:
-                mz -= PROTON_MASS
-            elif source_polarity == NEGATIVE:
-                mz += PROTON_MASS
-            else:
-                logger.warning("Unknown source polarity {}".format(source_polarity))
             rt = r.rt_list[0]  # this is in seconds
             max_intensity = max(r.intensity_list)
 
-            # make a chromatogram object
-            chromatogram = EmpiricalChromatogram(
-                np.array(r.rt_list),
-                np.array(r.mz_list),
-                np.array(r.intensity_list),
-                single_point_length=0.9,
-            )
-
-            # make a chemical
-            new_chemical = UnknownChemical(mz, rt, max_intensity, chromatogram, children=None)
+            chromatogram = r.to_chromatogram()
+            if source_polarity in (POSITIVE, NEGATIVE):
+                new_chemical = UnknownChemical.from_observed_ion(
+                    mz, rt, max_intensity, chromatogram, source_polarity
+                )
+            else:
+                logger.warning("Unknown source polarity {}", source_polarity)
+                new_chemical = UnknownChemical(mz, rt, max_intensity, chromatogram)
             chemicals.append(new_chemical)
 
             if ms_levels == 2:
-                parent = chemicals[-1]
-                child_mz, child_intensity, parent_proportion = self.ms2_sampler.sample(parent)
-
-                children = []
-                for mz, intensity in zip(child_mz, child_intensity):
-                    child = MSN(mz, 2, intensity, parent_proportion, None, parent)
-                    children.append(child)
-                children.sort(key=lambda x: x.isotopes[0])
-                parent.children = children
+                new_chemical.sample_fragments(self.ms2_sampler)
 
         return chemicals
+
+
+class ChemicalMixtureFromPeakTable:
+    """Import one observed ion per accepted row. Retention times and half-widths use seconds."""
+
+    @classmethod
+    def from_xcms(cls, table, **kwargs):
+        """Accept XCMS raw peak columns or an exported CSV for one acquisition."""
+        return cls(table, **kwargs)
+
+    def __init__(
+        self,
+        table,
+        matrix: MeasuredMatrix | str | Path | None = None,
+        shape="split_gaussian",
+        polarity=None,
+        ppm=5,
+        abundance="raw_area",
+        default_widths=None,
+        ms2_sampler=None,
+    ):
+        observations, self.provenance, self.residual, self.polarity = fit_xcms_table(
+            table, matrix, shape, polarity, ppm, abundance, default_widths
+        )
+        self.ms2_sampler = ms2_sampler
+        self._chemicals = [
+            UnknownChemical.from_observed_ion(*ion, polarity=self.polarity) for ion in observations
+        ]
+
+    def sample(
+        self, n_chemicals=None, ms_levels=1, source_polarity=None, *, rng=None, ms2_sampler=None
+    ):
+        """Return a new list of imported chemicals, optionally with sampled MS2 fragments."""
+        if ms_levels not in (1, 2) or source_polarity not in (None, self.polarity):
+            raise ValueError("Unsupported MS level or source polarity")
+        result = self._chemicals
+        if n_chemicals is not None and n_chemicals < len(result):
+            rng = np.random.default_rng() if rng is None else rng
+            result = [result[i] for i in rng.choice(len(result), n_chemicals, replace=False)]
+        result = copy.deepcopy(result)
+        if ms_levels == 2:
+            sampler = ms2_sampler or self.ms2_sampler or UniformMS2Sampler()
+            for chemical in result:
+                chemical.sample_fragments(sampler)
+        return result
+
+    def reconstructed_injection(self):
+        """Pair every fitted ion with the matching residual, independently of subset sampling."""
+        if self.residual is None:
+            raise ValueError("Reconstructing an injection requires source scans")
+        return RecordedInjection(self.residual, tuple(self.sample()))
 
 
 def get_pooled_sample(dataset_list):

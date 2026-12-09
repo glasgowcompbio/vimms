@@ -6,6 +6,8 @@ from loguru import logger
 from tqdm.auto import tqdm
 
 from vimms.Common import save_obj
+from vimms.Controller.misc import FixedScansController
+from vimms.MeasuredMatrix import RecordedInjection
 from vimms.Evaluation import EvaluationData
 from vimms.MassSpec import IndependentMassSpectrometer
 from vimms.MzmlWriter import MzmlWriter
@@ -51,6 +53,30 @@ class Environment:
         )
         self.save_eval = save_eval
         self.check_exists = check_exists
+
+    @classmethod
+    def from_measured_matrix(
+        cls, matrix, chemicals=(), output=None, resolution_ppm=5, progress_bar=False
+    ):
+        """Acquire one MS1 scan per recorded time, adding simulated chemicals to its centroids.
+
+        A reconstructed injection supplies its residual and fitted ions together.
+        Additional chemicals are evaluated on the same scan schedule in either case.
+        """
+        if isinstance(matrix, RecordedInjection):
+            chemicals = (*matrix.chemicals, *chemicals)
+            matrix = matrix.matrix
+        instrument = IndependentMassSpectrometer(
+            matrix.polarity, chemicals, measured_matrix=matrix, resolution_ppm=resolution_ppm
+        )
+        return cls(
+            instrument,
+            FixedScansController(matrix.scan_parameters()),
+            matrix.times[0],
+            matrix.end_time,
+            progress_bar=progress_bar,
+            out_file=output,
+        )
 
     def run(self):
         """
@@ -249,7 +275,11 @@ class Environment:
         """
         mzml_filename = self._get_out_file(out_dir, out_file)
         if mzml_filename is not None:
-            writer = MzmlWriter("my_analysis", self.controller.scans)
+            writer = MzmlWriter(
+                "my_analysis",
+                self.controller.scans,
+                preserve_empty=getattr(self.mass_spec, "measured_matrix", None) is not None,
+            )
             writer.write_mzML(mzml_filename)
             logger.debug("Created mzML file %s" % mzml_filename)
 

@@ -24,7 +24,7 @@ class MzmlWriter:
     A class to write peak data to mzML file, typically called after running simulation.
     """
 
-    def __init__(self, analysis_name, scans):
+    def __init__(self, analysis_name, scans, preserve_empty=False):
         """
         Initialises the mzML writer class.
 
@@ -34,6 +34,7 @@ class MzmlWriter:
         """
         self.analysis_name = analysis_name
         self.scans = scans
+        self.preserve_empty = preserve_empty
 
     def write_mzML(self, out_file):
         """
@@ -116,7 +117,7 @@ class MzmlWriter:
         new_scans = []
         for s in all_scans:
             if s.scan_id >= min_scan_id:
-                if s.num_peaks == 0:  # scans can't be empty, but we can't just remove either...
+                if s.num_peaks == 0 and not self.preserve_empty:
                     s.mzs = np.array([70.0])
                     s.intensities = np.array([1.0])
                     s.num_peaks = 1
@@ -124,19 +125,6 @@ class MzmlWriter:
 
         new_scans.sort(key=lambda s: s.rt)
         return new_scans
-
-        all_scans = sorted(all_scans, key=lambda x: x.rt)
-        all_scans = [x for x in all_scans if x.num_peaks > 0]
-        all_scans = list(filter(lambda x: x.scan_id >= min_scan_id, all_scans))
-
-        # FIXME: why do we need to do this???!!
-        # add a single peak to empty scans
-        # empty = [x for x in all_scans if x.num_peaks == 0]
-        # for scan in empty:
-        #     scan.mzs = np.array([100.0])
-        #     scan.intensities = np.array([1.0])
-        #     scan.num_peaks = 1
-        return all_scans
 
     def _write_spectra(self, writer, scans, min_scan_id=INITIAL_SCAN_ID):
         """
@@ -174,7 +162,6 @@ class MzmlWriter:
         Returns: None
 
         """
-        assert scan.num_peaks > 0
         label = "MS1 Spectrum" if scan.ms_level == 1 else "MSn Spectrum"
         precursor_information = None
         if scan.ms_level == 2:
@@ -214,8 +201,12 @@ class MzmlWriter:
 
                 precursor_information.append(info)
 
-        lowest_observed_mz = min(scan.mzs)
-        highest_observed_mz = max(scan.mzs)
+        observed_range = []
+        if scan.num_peaks:
+            observed_range = [
+                {"lowest observed m/z": min(scan.mzs)},
+                {"highest observed m/z": max(scan.mzs)},
+            ]
         # bp_pos = np.argmax(scan.intensities)
         # bp_intensity = scan.intensities[bp_pos]
         # bp_mz = scan.mzs[bp_pos]
@@ -244,14 +235,14 @@ class MzmlWriter:
             id=scan_id,
             polarity=int_polarity,
             centroided=True,
+            compression="zlib" if scan.num_peaks else "none",
             scan_start_time=scan.rt / 60.0,
             scan_window_list=[(first_mz, last_mz)],
             params=[
                 {label: ""},
                 {"ms level": scan.ms_level},
                 {"total ion current": np.sum(scan.intensities)},
-                {"lowest observed m/z": lowest_observed_mz},
-                {"highest observed m/z": highest_observed_mz},
+                *observed_range,
                 # {'base peak m/z', bp_mz},
                 # {'base peak intensity', bp_intensity}
             ],

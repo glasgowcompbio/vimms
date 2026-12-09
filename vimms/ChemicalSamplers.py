@@ -9,7 +9,12 @@ from loguru import logger
 from vimms.mass_spec_utils.data_import.mzml import MZMLFile
 from vimms.mass_spec_utils.library_matching.gnps import load_mgf
 
-from vimms.Chromatograms import FunctionalChromatogram, ConstantChromatogram, EmpiricalChromatogram
+from vimms.Chromatograms import (
+    EmpiricalChromatogram,
+    FunctionalChromatogram,
+    ConstantChromatogram,
+    SplitGaussianChromatogram,
+)
 from vimms.Common import (
     Formula,
     DummyFormula,
@@ -451,6 +456,17 @@ class GaussianChromatogramSampler(ChromatogramSampler):
         return FunctionalChromatogram("normal", [0, self.sigma])
 
 
+class SplitGaussianChromatogramSampler(ChromatogramSampler):
+    """Sample a chromatogram with fixed leading and trailing half-widths in seconds."""
+
+    def __init__(self, left_hwhm, right_hwhm):
+        self.left_hwhm = left_hwhm
+        self.right_hwhm = right_hwhm
+
+    def sample(self, formula, rt, intensity):
+        return SplitGaussianChromatogram(self.left_hwhm, self.right_hwhm)
+
+
 class ConstantChromatogramSampler(ChromatogramSampler):
     """
     A sampler to return constant chromatograms -- direct infusion
@@ -501,7 +517,7 @@ class MZMLChromatogramSampler(ChromatogramSampler):
         logger.debug("Extracted {} good ROIs from {}".format(len(good), self.mzml_file_name))
         return good
 
-    def sample(self, formula, rt, intensity):
+    def sample(self, formula, rt, intensity) -> EmpiricalChromatogram:
         """
         Sample an empirical chromatogram extracted from the mzML file
         Args:
@@ -513,14 +529,7 @@ class MZMLChromatogramSampler(ChromatogramSampler):
 
         """
         roi_idx = np.random.choice(len(self.good_rois))
-        r = self.good_rois[roi_idx]
-        chromatogram = EmpiricalChromatogram(
-            np.array(r.rt_list),
-            np.array(r.mz_list),
-            np.array(r.intensity_list),
-            single_point_length=0.9,
-        )
-        return chromatogram
+        return self.good_rois[roi_idx].to_chromatogram()
 
 
 ###############################################################################
